@@ -1,0 +1,108 @@
+{
+  "movimientos": [
+    {
+      "id": 1798079951033,
+      "tipo": "Ingreso",
+      "categoria": "Otros",
+      "concepto": "PAGO RECIBIDO POR TRABAJO",
+      "monto": 1000.0,
+      "fecha": "23/12/2026 - 21:39",
+      "mes": "2026-12"
+    },
+    {
+      "id": 1798079994824,
+      "tipo": "Gasto",
+      "categoria": "Ropa",
+      "concepto": "COMPRA DE ROPA",
+      "monto": 250.0,
+      "fecha": "23/12/2026 - 21:39",
+      "mes": "2026-12"
+    },
+    {
+      "id": 1798080038720,
+      "tipo": "Gasto",
+      "categoria": "Alquiler",
+      "concepto": "PAGO DE ALQUILER DE DEPARTAMENTO",
+      "monto": 300.0,
+      "fecha": "23/12/2026 - 21:40",
+      "mes": "2026-12"
+    },
+    {
+      "id": 1798080216376,
+      "tipo": "Gasto",
+      "categoria": "Comida",
+      "concepto": "SALIDA A COMER RUSTICA",
+      "monto": 150.0,
+      "fecha": "23/12/2026 - 21:43",
+      "mes": "2026-12"
+    },
+    {
+      "id": 1798080356072,
+      "tipo": "Ingreso",
+      "categoria": "Otros",
+      "concepto": "PAGO RECIBIDO POR TRABAJO DE PINTURA",
+      "monto": 3000.0,
+      "fecha": "23/12/2026 - 21:45",
+      "mes": "2026-12"
+    },
+    {
+      "id": 1798080436080,
+      "tipo": "Gasto",
+      "categoria": "Otros",
+      "concepto": "COMPRA DE MATERIALES, RODILLOS, BROCHAS Y PINTURAS, ETC",
+      "monto": 1000.0,
+      "fecha": "23/12/2026 - 21:47",
+      "mes": "2026-12"
+    },
+    {
+      "id": 1798085499399,
+      "tipo": "Gasto",
+      "categoria": "Diversión",
+      "concepto": "JUEGOS",
+      "monto": 20.0,
+      "fecha": "23/12/2026 - 23:11",
+      "mes": "2026-12"
+    }
+  ],
+  "metas": [
+    {
+      "id": 1,
+      "nombre": "COMPRAR MI CARRO",
+      "objetivo": 10000.0,
+      "ahorrado": 1000.0
+    }
+  ],
+  "meta_activa_id": 1,
+  "presupuestos": {
+    "Comida": 0.0,
+    "Transporte": 0.0,
+    "Ropa": 0.0,
+    "Diversión": 0.0,
+    "Alquiler": 0.0,
+    "Otros": 0.0
+  },
+  "recurrentes": [
+    {
+      "id": 1,
+      "tipo": "Gasto",
+      "categoria": "Diversión",
+      "concepto": "JUEGOS",
+      "monto": 20.0
+    }
+  ],
+  "deudas": [
+    {
+      "id": 1,
+      "tipo": "Por pagar",
+      "persona": "JULI",
+      "total": 200.0,
+      "pendiente": 120.0
+    }
+  ],
+  "ajustes": {
+    "moneda": "S/",
+    "sonidos": true,
+    "confirmaciones": true,
+    "descontar_meta_del_saldo": true
+  }
+}
