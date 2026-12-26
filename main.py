@@ -4,7 +4,7 @@ import os
 import sqlite3
 from datetime import datetime
 import flet as ft
-
+import flet_charts as fch
 # =========================
 # CONFIGURACIÓN Y PALETA
 # =========================
@@ -805,7 +805,8 @@ class MiPlataApp:
                             ft.Text(f"{signo} {self.formato_dinero(m['monto'])}", color=color, weight=ft.FontWeight.BOLD, size=13),
                         ],
                     )
-                )
+                )       
+        self.content.controls.append(self.crear_grafico_torta())
         self.content.controls.append(card_box(ft.Column(spacing=6, controls=ult_controls)))
 
     # -------- PÁGINA 2: AGREGAR --------
@@ -1777,10 +1778,40 @@ class MiPlataApp:
             _borrar,
         )
 
+    # ===== BLOQUE 1 - TORTA =====
+    def crear_grafico_torta(self):
+        try:
+            categorias = {}
+            for g in getattr(self, 'gastos', []) + getattr(self, 'movimientos', []):
+                if isinstance(g, dict):
+                    tipo = g.get('tipo', 'Gasto')
+                    cat = g.get('categoria', 'Otros')
+                    monto = float(g.get('monto', 0))
+                else:
+                    tipo = getattr(g, 'tipo', 'Gasto')
+                    cat = getattr(g, 'categoria', 'Otros')
+                    monto = float(getattr(g, 'monto', 0))
+                if 'gasto' in str(tipo).lower() and monto > 0:
+                    categorias[cat] = categorias.get(cat, 0) + monto
+            if not categorias:
+                categorias = {"Comida": 1000, "Alquiler": 1000, "Ropa": 200, "Diversión": 150, "Otros": 70}
+        except:
+            categorias = {"Comida": 1000, "Alquiler": 1000, "Ropa": 200, "Diversión": 150, "Otros": 70}
+        total = sum(categorias.values()) or 1
+        colores = [ft.Colors.RED_400, ft.Colors.TEAL_400, ft.Colors.AMBER_400, ft.Colors.PURPLE_400, ft.Colors.GREEN_400, ft.Colors.ORANGE_400]
+        secciones = []
+        leyenda = []
+        for i, (nombre, valor) in enumerate(categorias.items()):
+            porc = valor / total * 100
+            secciones.append(fch.PieChartSection(value=valor, title=f"{porc:.0f}%", color=colores[i % len(colores)], radius=55))
+            leyenda.append(ft.Row([ft.Container(width=12, height=12, bgcolor=colores[i % len(colores)], border_radius=6), ft.Text(f"{nombre} - S/ {valor:.2f} ({porc:.1f}%)", size=13)], spacing=8))
+        return ft.Container(content=ft.Column([ft.Text("🥧 ¿EN QUE GASTE?", size=17, color=ft.Colors.BLACK, weight="bold"), fch.PieChart(sections=secciones, sections_space=2, center_space_radius=35, width=220, height=220), ft.Column(leyenda, spacing=4), ft.Text(f"Total gastado: S/ {total:.2f}", weight="bold", text_align="center")], horizontal_alignment="center"), padding=16, border_radius=16, bgcolor=ft.Colors.WHITE, margin=ft.Margin.only(top=10, bottom=10))
+    # ===== FIN BLOQUE 1 - TORTA =====
+
 
 def main(page: ft.Page):
     MiPlataApp(page)
 
 
 if __name__ == "__main__":
-    ft.run(main)
+    ft.run(main, view=ft.AppView.WEB_BROWSER)
