@@ -1,6 +1,7 @@
 import csv
 import json
 import os
+import re
 import sqlite3
 from datetime import datetime
 import flet as ft
@@ -52,6 +53,26 @@ def truncar(texto, max_len=28):
     if len(texto) <= max_len:
         return texto
     return texto[: max_len - 1].rstrip() + "…"
+
+
+def leer_monto(texto):
+    """Convierte lo que escribe el usuario en un monto con 2 decimales.
+
+    Acepta coma o punto: "1500", "1,500", "1,500.50", "1.500,50", "12,50".
+    Un separador seguido de exactamente 3 cifras se toma como miles
+    ("1,500" y "1.500" son mil quinientos), salvo que empiece en 0 ("0.500").
+    Lanza ValueError si el texto no es un monto claro.
+    """
+    limpio = re.sub(r"^(S/\.?|MX\$|\$|€)\s*", "", str(texto or "").strip(), flags=re.IGNORECASE)
+    if re.fullmatch(r"[0-9]{1,15}", limpio):
+        return float(limpio)
+    if re.fullmatch(r"[1-9][0-9]{0,2}(,[0-9]{3}){1,4}(\.[0-9]{1,2})?", limpio):
+        return float(limpio.replace(",", ""))
+    if re.fullmatch(r"[1-9][0-9]{0,2}(\.[0-9]{3}){1,4}(,[0-9]{1,2})?", limpio):
+        return float(limpio.replace(".", "").replace(",", "."))
+    if re.fullmatch(r"([0-9]{0,15}[.,][0-9]{1,2}|0[.,][0-9]+)", limpio):
+        return round(float(limpio.replace(",", ".")), 2)
+    raise ValueError(f"Monto no válido: {texto!r}")
 
 
 def clave_mes_actual():
@@ -833,12 +854,11 @@ class MiPlataApp:
 
         def guardar(_):
             concepto = (e_concepto.value or "").strip()
-            monto_txt = (e_monto.value or "").strip().replace(",", ".")
             if not concepto:
                 self._toast("Escribe un concepto para el movimiento.", ACCENT_RED_DARK)
                 return
             try:
-                monto = float(monto_txt)
+                monto = leer_monto(e_monto.value)
                 if monto <= 0:
                     raise ValueError
             except ValueError:
@@ -901,7 +921,7 @@ class MiPlataApp:
         def agregar(_):
             conc = (e_conc.value or "").strip()
             try:
-                monto = float((e_monto.value or "0").strip().replace(",", "."))
+                monto = leer_monto(e_monto.value)
                 if not conc or monto <= 0:
                     raise ValueError
             except ValueError:
@@ -1206,7 +1226,7 @@ class MiPlataApp:
         def guardar(_):
             conc = (e_conc.value or "").strip()
             try:
-                monto = float((e_monto.value or "0").strip().replace(",", "."))
+                monto = leer_monto(e_monto.value)
                 if not conc or monto <= 0:
                     raise ValueError
             except ValueError:
@@ -1327,7 +1347,7 @@ class MiPlataApp:
         def guardar(_):
             nom = (e_nom.value or "").strip()
             try:
-                obj = float((e_obj.value or "0").replace(",", "."))
+                obj = leer_monto(e_obj.value)
                 if not nom or obj <= 0:
                     raise ValueError
             except ValueError:
@@ -1366,7 +1386,7 @@ class MiPlataApp:
 
         def guardar(_):
             try:
-                monto = float((e_monto.value or "0").replace(",", "."))
+                monto = leer_monto(e_monto.value)
                 if monto <= 0:
                     raise ValueError
             except ValueError:
@@ -1418,7 +1438,7 @@ class MiPlataApp:
 
         def guardar(_):
             try:
-                obj = float((e_obj.value or "0").replace(",", "."))
+                obj = leer_monto(e_obj.value)
                 if obj <= 0:
                     raise ValueError
             except ValueError:
@@ -1459,7 +1479,7 @@ class MiPlataApp:
         def agregar(_):
             persona = (e_persona.value or "").strip()
             try:
-                monto = float((e_monto.value or "0").replace(",", "."))
+                monto = leer_monto(e_monto.value)
                 if not persona or monto <= 0:
                     raise ValueError
             except ValueError:
@@ -1544,7 +1564,7 @@ class MiPlataApp:
 
         def guardar(_):
             try:
-                abono = float((e_abono.value or "0").replace(",", "."))
+                abono = leer_monto(e_abono.value)
                 if abono <= 0 or abono > pend:
                     raise ValueError
             except ValueError:
@@ -1594,15 +1614,19 @@ class MiPlataApp:
             pres_controls.append(ent)
 
         def guardar_aj(_):
+            # Se validan todos los topes antes de cambiar nada: un error de
+            # escritura no debe borrar un presupuesto en silencio.
+            nuevos_pres = {}
+            for nombre, ent in entradas_pres.items():
+                try:
+                    nuevos_pres[nombre] = leer_monto((ent.value or "").strip() or "0")
+                except ValueError:
+                    self._toast(f"Revisa el presupuesto de {nombre}.", ACCENT_RED_DARK)
+                    return
             self.datos["ajustes"]["moneda"] = v_mon.value or "S/"
             self.datos["ajustes"]["confirmaciones"] = bool(v_conf.value)
             self.datos["ajustes"]["descontar_meta_del_saldo"] = bool(v_desc.value)
-            for nombre, ent in entradas_pres.items():
-                try:
-                    val = max(0.0, float((ent.value or "0").strip().replace(",", ".")))
-                except ValueError:
-                    val = 0.0
-                self.datos["presupuestos"][nombre] = round(val, 2)
+            self.datos["presupuestos"].update(nuevos_pres)
             guardar_datos(self.datos)
             self._toast("Ajustes guardados en SQLite.", ACCENT_GREEN_DARK)
             self.mostrar_pagina("ajustes")
@@ -1780,32 +1804,82 @@ class MiPlataApp:
 
     # ===== BLOQUE 1 - TORTA =====
     def crear_grafico_torta(self):
-        try:
-            categorias = {}
-            for g in getattr(self, 'gastos', []) + getattr(self, 'movimientos', []):
-                if isinstance(g, dict):
-                    tipo = g.get('tipo', 'Gasto')
-                    cat = g.get('categoria', 'Otros')
-                    monto = float(g.get('monto', 0))
-                else:
-                    tipo = getattr(g, 'tipo', 'Gasto')
-                    cat = getattr(g, 'categoria', 'Otros')
-                    monto = float(getattr(g, 'monto', 0))
-                if 'gasto' in str(tipo).lower() and monto > 0:
-                    categorias[cat] = categorias.get(cat, 0) + monto
-            if not categorias:
-                categorias = {"Comida": 1000, "Alquiler": 1000, "Ropa": 200, "Diversión": 150, "Otros": 70}
-        except:
-            categorias = {"Comida": 1000, "Alquiler": 1000, "Ropa": 200, "Diversión": 150, "Otros": 70}
-        total = sum(categorias.values()) or 1
-        colores = [ft.Colors.RED_400, ft.Colors.TEAL_400, ft.Colors.AMBER_400, ft.Colors.PURPLE_400, ft.Colors.GREEN_400, ft.Colors.ORANGE_400]
-        secciones = []
-        leyenda = []
-        for i, (nombre, valor) in enumerate(categorias.items()):
-            porc = valor / total * 100
-            secciones.append(fch.PieChartSection(value=valor, title=f"{porc:.0f}%", color=colores[i % len(colores)], radius=55))
-            leyenda.append(ft.Row([ft.Container(width=12, height=12, bgcolor=colores[i % len(colores)], border_radius=6), ft.Text(f"{nombre} - S/ {valor:.2f} ({porc:.1f}%)", size=13)], spacing=8))
-        return ft.Container(content=ft.Column([ft.Text("🥧 ¿EN QUE GASTE?", size=17, color=ft.Colors.BLACK, weight="bold"), fch.PieChart(sections=secciones, sections_space=2, center_space_radius=35, width=220, height=220), ft.Column(leyenda, spacing=4), ft.Text(f"Total gastado: S/ {total:.2f}", weight="bold", text_align="center")], horizontal_alignment="center"), padding=16, border_radius=16, bgcolor=ft.Colors.WHITE, margin=ft.Margin.only(top=10, bottom=10))
+        """Torta con los gastos reales del mes seleccionado, agrupados por categoría."""
+        _, _, _, por_cat, _ = self._resumen_mes()
+        categorias = sorted(
+            ((cat, monto) for cat, monto in por_cat.items() if monto > 0),
+            key=lambda x: x[1],
+            reverse=True,
+        )
+        total = sum(monto for _, monto in categorias)
+
+        controles = [
+            ft.Text("🥧 ¿EN QUE GASTE?", size=17, color=ft.Colors.BLACK, weight=ft.FontWeight.BOLD),
+        ]
+        if not categorias:
+            controles.append(
+                ft.Text(
+                    f"Aún no hay gastos en {etiqueta_mes(self.mes_seleccionado)}.",
+                    size=13,
+                    color=ft.Colors.BLACK,
+                )
+            )
+        else:
+            secciones = []
+            leyenda = []
+            for nombre, monto in categorias:
+                porc = monto / total * 100
+                color = COLOR_MAP.get(nombre, ACCENT_CYAN)
+                secciones.append(
+                    fch.PieChartSection(
+                        value=monto,
+                        # En porciones muy finas el texto no entra; el % queda en la leyenda.
+                        title=f"{porc:.0f}%" if porc >= 5 else "",
+                        title_style=ft.TextStyle(
+                            size=13, color=ft.Colors.WHITE, weight=ft.FontWeight.BOLD
+                        ),
+                        color=color,
+                        radius=55,
+                    )
+                )
+                leyenda.append(
+                    ft.Row(
+                        spacing=8,
+                        controls=[
+                            ft.Container(width=12, height=12, bgcolor=color, border_radius=6),
+                            ft.Text(
+                                f"{nombre} - {self.formato_dinero(monto)} ({porc:.1f}%)",
+                                size=13,
+                                color=ft.Colors.BLACK,
+                            ),
+                        ],
+                    )
+                )
+            controles += [
+                fch.PieChart(
+                    sections=secciones,
+                    sections_space=2,
+                    center_space_radius=35,
+                    width=220,
+                    height=220,
+                ),
+                ft.Column(leyenda, spacing=4),
+                ft.Text(
+                    f"Total gastado: {self.formato_dinero(total)}",
+                    color=ft.Colors.BLACK,
+                    weight=ft.FontWeight.BOLD,
+                ),
+            ]
+
+        return ft.Container(
+            content=ft.Column(
+                controles, horizontal_alignment=ft.CrossAxisAlignment.CENTER
+            ),
+            padding=16,
+            border_radius=16,
+            bgcolor=ft.Colors.WHITE,
+            margin=ft.Margin.only(top=10, bottom=10),
+        )
     # ===== FIN BLOQUE 1 - TORTA =====
 
 
