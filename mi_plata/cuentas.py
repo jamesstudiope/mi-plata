@@ -4,8 +4,11 @@ Cada consulta de datos recibe el id del usuario que inició sesión, así que un
 cuenta nunca lee ni modifica lo de otra. Las contraseñas no se guardan: solo un
 hash scrypt con sal propia.
 
-La base vive fuera de la carpeta del proyecto para que no termine subida a
-GitHub ni empaquetada con la app. Se puede cambiar con MI_PLATA_DATOS.
+Dónde se guarda:
+- Con DATABASE_URL (postgresql://...), en esa base Postgres. Es lo que se usa en
+  internet, porque servidores como Render borran sus archivos al reiniciar.
+- Sin ella, en un archivo SQLite fuera del proyecto, para que no termine subido
+  a GitHub ni empaquetado con la app. La carpeta se cambia con MI_PLATA_DATOS.
 """
 import hashlib
 import hmac
@@ -31,7 +34,25 @@ class ErrorCuenta(Exception):
     """Error que se puede mostrar tal cual al usuario."""
 
 
-def ruta_por_defecto():
+class ClaveIncorrecta(ErrorCuenta):
+    pass
+
+
+class ErrorConexion(ErrorCuenta):
+    def __init__(self):
+        super().__init__("No se pudo conectar con la base de datos. Intenta otra vez.")
+
+
+def destino_por_defecto():
+    url = os.environ.get("DATABASE_URL", "").strip()
+    if url:
+        return url
+    if os.environ.get("RENDER") and not os.environ.get("MI_PLATA_DATOS"):
+        # Sin esto la app parecería funcionar y perdería las cuentas al reiniciar.
+        raise RuntimeError(
+            "Falta DATABASE_URL. Render borra los archivos al reiniciar, así que las "
+            "cuentas se perderían. Agrega DATABASE_URL en Environment (ver RENDER.md)."
+        )
     carpeta = os.environ.get("MI_PLATA_DATOS") or os.path.join(
         os.path.expanduser("~"), ".mi_plata"
     )
@@ -75,24 +96,89 @@ def _validar_clave(clave):
 _HASH_FICTICIO = _crear_hash(os.urandom(16).hex())
 
 
+class _BaseSQLite:
+    ID = "INTEGER PRIMARY KEY AUTOINCREMENT"
+    ERRORES_CONEXION = (sqlite3.OperationalError,)
+
+    def __init__(self, ruta):
+        self.ruta = ruta
+        os.makedirs(os.path.dirname(os.path.abspath(ruta)), mode=0o700, exist_ok=True)
+
+    @contextmanager
+    def transaccion(self):
+        conn = sqlite3.connect(self.ruta, timeout=10)
+        conn.row_factory = sqlite3.Row
+        try:
+            conn.execute("PRAGMA foreign_keys = ON")
+            with conn:
+                # Reserva la escritura desde el inicio: lo que se lee aquí no
+                # puede cambiar antes de guardar.
+                conn.execute("BEGIN IMMEDIATE")
+                yield conn.execute
+        finally:
+            conn.close()
+
+    def proteger(self):
+        try:
+            os.chmod(self.ruta, 0o600)
+        except OSError:
+            pass  # Algunos sistemas de archivos no manejan permisos.
+
+
+class _BasePostgres:
+    ID = "INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY"
+
+    def __init__(self, url):
+        import psycopg
+        from psycopg.rows import dict_row
+        from psycopg_pool import ConnectionPool, PoolTimeout
+
+        self.ERRORES_CONEXION = (psycopg.OperationalError, PoolTimeout)
+        self._pool = ConnectionPool(
+            url,
+            min_size=0,
+            max_size=5,
+            timeout=20,
+            # Las bases gratuitas se duermen y cortan conexiones sin uso.
+            check=ConnectionPool.check_connection,
+            # prepare_threshold=None permite usar URLs con pgbouncer ("pooler").
+            kwargs={"row_factory": dict_row, "prepare_threshold": None, "connect_timeout": 15},
+            open=True,
+        )
+
+    @contextmanager
+    def transaccion(self):
+        with self._pool.connection() as conn:
+            yield lambda sql, valores=(): conn.execute(sql.replace("?", "%s"), valores)
+
+    def proteger(self):
+        pass
+
+    def cerrar(self):
+        self._pool.close()
+
+
 class Cuentas:
-    def __init__(self, ruta=None):
-        self.ruta = ruta or ruta_por_defecto()
-        os.makedirs(os.path.dirname(os.path.abspath(self.ruta)), mode=0o700, exist_ok=True)
-        with self._conn() as conn:
-            conn.execute(
-                """
+    def __init__(self, destino=None):
+        destino = destino or destino_por_defecto()
+        if destino.startswith(("postgres://", "postgresql://")):
+            self._base = _BasePostgres(destino)
+        else:
+            self._base = _BaseSQLite(destino)
+        with self._conn() as ejecutar:
+            ejecutar(
+                f"""
                 CREATE TABLE IF NOT EXISTS usuarios (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    id {self._base.ID},
                     usuario TEXT NOT NULL UNIQUE,
                     clave_hash TEXT NOT NULL,
                     fallos INTEGER NOT NULL DEFAULT 0,
-                    bloqueado_hasta REAL NOT NULL DEFAULT 0,
+                    bloqueado_hasta DOUBLE PRECISION NOT NULL DEFAULT 0,
                     creado_en TEXT NOT NULL
                 )
                 """
             )
-            conn.execute(
+            ejecutar(
                 """
                 CREATE TABLE IF NOT EXISTS datos_usuario (
                     usuario_id INTEGER PRIMARY KEY REFERENCES usuarios(id),
@@ -101,51 +187,47 @@ class Cuentas:
                 )
                 """
             )
-            conn.execute(
-                """
+            ejecutar(
+                f"""
                 CREATE TABLE IF NOT EXISTS cierres_usuario (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    id {self._base.ID},
                     usuario_id INTEGER NOT NULL REFERENCES usuarios(id),
                     mes TEXT NOT NULL,
                     etiqueta TEXT NOT NULL,
                     fecha_cierre TEXT NOT NULL,
-                    ingresos REAL NOT NULL,
-                    gastos REAL NOT NULL,
-                    saldo REAL NOT NULL,
+                    ingresos DOUBLE PRECISION NOT NULL,
+                    gastos DOUBLE PRECISION NOT NULL,
+                    saldo DOUBLE PRECISION NOT NULL,
                     cantidad_movimientos INTEGER NOT NULL
                 )
                 """
             )
-        try:
-            os.chmod(self.ruta, 0o600)
-        except OSError:
-            pass  # Algunos sistemas de archivos no manejan permisos.
+        self._base.proteger()
 
     @contextmanager
     def _conn(self):
-        conn = sqlite3.connect(self.ruta, timeout=10)
-        conn.row_factory = sqlite3.Row
+        """Una transacción: se guarda todo, o nada si algo falla."""
         try:
-            conn.execute("PRAGMA foreign_keys = ON")
-            with conn:
-                yield conn
-        finally:
-            conn.close()
+            with self._base.transaccion() as ejecutar:
+                yield ejecutar
+        except self._base.ERRORES_CONEXION as error:
+            print(f"Error de base de datos: {error!r}")
+            raise ErrorConexion() from error
 
     # -------- CUENTAS --------
     def registrar(self, usuario, clave):
         nombre = normalizar_usuario(usuario)
         _validar_clave(clave)
         clave_hash = _crear_hash(clave)
-        try:
-            with self._conn() as conn:
-                cur = conn.execute(
-                    "INSERT INTO usuarios (usuario, clave_hash, creado_en) VALUES (?, ?, ?)",
-                    (nombre, clave_hash, datetime.now().isoformat()),
-                )
-                return cur.lastrowid, nombre
-        except sqlite3.IntegrityError:
-            raise ErrorCuenta("Ese usuario ya existe. Elige otro.") from None
+        with self._conn() as ejecutar:
+            filas = ejecutar(
+                "INSERT INTO usuarios (usuario, clave_hash, creado_en) VALUES (?, ?, ?) "
+                "ON CONFLICT (usuario) DO NOTHING RETURNING id",
+                (nombre, clave_hash, datetime.now().isoformat()),
+            ).fetchall()
+        if not filas:
+            raise ErrorCuenta("Ese usuario ya existe. Elige otro.")
+        return filas[0]["id"], nombre
 
     def entrar(self, usuario, clave):
         """Devuelve (id, usuario) o lanza ErrorCuenta."""
@@ -154,38 +236,36 @@ class Cuentas:
         try:
             nombre = normalizar_usuario(usuario)
         except ErrorCuenta:
-            raise ErrorCuenta(incorrecto) from None
-        with self._conn() as conn:
-            fila = conn.execute(
+            raise ClaveIncorrecta(incorrecto) from None
+        with self._conn() as ejecutar:
+            fila = ejecutar(
                 "SELECT * FROM usuarios WHERE usuario = ?", (nombre,)
             ).fetchone()
         if fila is None:
             _coincide(clave, _HASH_FICTICIO)
-            raise ErrorCuenta(incorrecto)
+            raise ClaveIncorrecta(incorrecto)
         if fila["bloqueado_hasta"] > time.time():
             raise ErrorCuenta("Demasiados intentos. Espera 5 minutos y prueba otra vez.")
         if _coincide(clave, fila["clave_hash"]):
-            with self._conn() as conn:
-                conn.execute(
+            with self._conn() as ejecutar:
+                ejecutar(
                     "UPDATE usuarios SET fallos = 0, bloqueado_hasta = 0 WHERE id = ?",
                     (fila["id"],),
                 )
             return fila["id"], fila["usuario"]
-        with self._conn() as conn:
-            conn.execute("UPDATE usuarios SET fallos = fallos + 1 WHERE id = ?", (fila["id"],))
-            conn.execute(
+        with self._conn() as ejecutar:
+            ejecutar("UPDATE usuarios SET fallos = fallos + 1 WHERE id = ?", (fila["id"],))
+            ejecutar(
                 "UPDATE usuarios SET fallos = 0, bloqueado_hasta = ? WHERE id = ? AND fallos >= ?",
                 (time.time() + SEGUNDOS_BLOQUEO, fila["id"], MAX_FALLOS),
             )
-        raise ErrorCuenta(incorrecto)
+        raise ClaveIncorrecta(incorrecto)
 
     def cambiar_clave(self, usuario, actual, nueva):
         _validar_clave(nueva)
         try:
             self.entrar(usuario, actual)
-        except ErrorCuenta as error:
-            if "intentos" in str(error):
-                raise
+        except ClaveIncorrecta:
             raise ErrorCuenta("La contraseña actual no es correcta.") from None
         self.restablecer_clave(usuario, nueva)
 
@@ -193,16 +273,16 @@ class Cuentas:
         """Cambia la contraseña sin pedir la anterior. Solo para administrar.py."""
         _validar_clave(nueva)
         usuario_id = self.buscar(usuario)
-        with self._conn() as conn:
-            conn.execute(
+        with self._conn() as ejecutar:
+            ejecutar(
                 "UPDATE usuarios SET clave_hash = ?, fallos = 0, bloqueado_hasta = 0 WHERE id = ?",
                 (_crear_hash(nueva), usuario_id),
             )
 
     def buscar(self, usuario):
         nombre = normalizar_usuario(usuario)
-        with self._conn() as conn:
-            fila = conn.execute(
+        with self._conn() as ejecutar:
+            fila = ejecutar(
                 "SELECT id FROM usuarios WHERE usuario = ?", (nombre,)
             ).fetchone()
         if fila is None:
@@ -210,46 +290,59 @@ class Cuentas:
         return fila["id"]
 
     # -------- DATOS DE CADA CUENTA --------
-    def cargar_datos(self, usuario_id):
-        """Devuelve los datos guardados, o None si la cuenta aún no tiene."""
-        with self._conn() as conn:
-            fila = conn.execute(
-                "SELECT valor_json FROM datos_usuario WHERE usuario_id = ?", (usuario_id,)
-            ).fetchone()
+    @staticmethod
+    def _leer_datos(ejecutar, usuario_id):
+        fila = ejecutar(
+            "SELECT valor_json FROM datos_usuario WHERE usuario_id = ?", (usuario_id,)
+        ).fetchone()
         return json.loads(fila["valor_json"]) if fila else None
 
-    def guardar_datos(self, usuario_id, datos):
-        with self._conn() as conn:
-            conn.execute(
+    def cargar_datos(self, usuario_id):
+        """Devuelve los datos guardados, o None si la cuenta aún no tiene."""
+        with self._conn() as ejecutar:
+            return self._leer_datos(ejecutar, usuario_id)
+
+    def modificar_datos(self, usuario_id, cambio):
+        """Aplica cambio(datos_actuales) -> datos_nuevos y guarda el resultado.
+
+        Lee y guarda con la cuenta reservada. Si dos dispositivos guardan a la
+        vez, el segundo espera y parte de lo que dejó el primero. Si cambio
+        lanza un error, no se guarda nada.
+        """
+        with self._conn() as ejecutar:
+            # Reserva la cuenta en Postgres; en SQLite ya lo hizo BEGIN IMMEDIATE.
+            ejecutar("UPDATE usuarios SET fallos = fallos WHERE id = ?", (usuario_id,))
+            datos = cambio(self._leer_datos(ejecutar, usuario_id))
+            ejecutar(
                 """
                 INSERT INTO datos_usuario (usuario_id, valor_json, actualizado_en)
                 VALUES (?, ?, ?)
-                ON CONFLICT(usuario_id) DO UPDATE SET
+                ON CONFLICT (usuario_id) DO UPDATE SET
                     valor_json = excluded.valor_json,
                     actualizado_en = excluded.actualizado_en
                 """,
                 (usuario_id, json.dumps(datos, ensure_ascii=False), datetime.now().isoformat()),
             )
+        return datos
 
     def cargar_cierres(self, usuario_id):
-        with self._conn() as conn:
-            filas = conn.execute(
+        with self._conn() as ejecutar:
+            filas = ejecutar(
                 "SELECT mes, etiqueta, fecha_cierre, ingresos, gastos, saldo, cantidad_movimientos "
                 "FROM cierres_usuario WHERE usuario_id = ? ORDER BY id ASC",
                 (usuario_id,),
             ).fetchall()
         return [dict(f) for f in filas]
 
-    def guardar_cierres(self, usuario_id, cierres):
-        with self._conn() as conn:
-            conn.execute("DELETE FROM cierres_usuario WHERE usuario_id = ?", (usuario_id,))
-            conn.executemany(
-                """
-                INSERT INTO cierres_usuario
-                (usuario_id, mes, etiqueta, fecha_cierre, ingresos, gastos, saldo, cantidad_movimientos)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                [
+    def agregar_cierres(self, usuario_id, cierres):
+        with self._conn() as ejecutar:
+            for c in cierres:
+                ejecutar(
+                    """
+                    INSERT INTO cierres_usuario
+                    (usuario_id, mes, etiqueta, fecha_cierre, ingresos, gastos, saldo, cantidad_movimientos)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
                     (
                         usuario_id,
                         c.get("mes", ""),
@@ -259,7 +352,5 @@ class Cuentas:
                         float(c.get("gastos", 0.0)),
                         float(c.get("saldo", 0.0)),
                         int(c.get("cantidad_movimientos", 0)),
-                    )
-                    for c in cierres
-                ],
-            )
+                    ),
+                )

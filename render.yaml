@@ -1,0 +1,14 @@
+# Solo se usa si creas el servicio como "Blueprint". Pasos completos en RENDER.md.
+services:
+  - type: web
+    name: mi-plata
+    runtime: python
+    plan: free
+    # Una sola instancia: la sesión de cada usuario vive en la memoria del servidor.
+    numInstances: 1
+    buildCommand: pip install -r requirements.txt
+    startCommand: python main.py
+    healthCheckPath: /
+    envVars:
+      - key: DATABASE_URL
+        sync: false # Se escribe en Render; nunca en este archivo.

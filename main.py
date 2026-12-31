@@ -1,6 +1,7 @@
 import csv
 import io
 import json
+import os
 import re
 from datetime import datetime
 import flet as ft
@@ -71,6 +72,40 @@ def leer_monto(texto):
     if re.fullmatch(r"([0-9]{0,15}[.,][0-9]{1,2}|0[.,][0-9]+)", limpio):
         return round(float(limpio.replace(",", ".")), 2)
     raise ValueError(f"Monto no válido: {texto!r}")
+
+
+class ErrorCambio(Exception):
+    """El cambio ya no se puede hacer; el texto se muestra al usuario."""
+
+
+def buscar_por_id(lista, id_, que):
+    for item in lista:
+        if item.get("id") == id_:
+            return item
+    raise ErrorCambio(f"{que} ya no existe: se borró en otro dispositivo.")
+
+
+def siguiente_id(lista):
+    return max([x.get("id", 0) for x in lista] + [0]) + 1
+
+
+def agregar_movimiento(datos, tipo, categoria, concepto, monto, mes):
+    ahora = datetime.now()
+    usados = {m.get("id") for m in datos["movimientos"]}
+    nuevo_id = int(ahora.timestamp() * 1000)
+    while nuevo_id in usados:
+        nuevo_id += 1
+    datos["movimientos"].append(
+        {
+            "id": nuevo_id,
+            "tipo": tipo,
+            "categoria": categoria,
+            "concepto": concepto,
+            "monto": round(monto, 2),
+            "fecha": ahora.strftime("%d/%m/%Y - %H:%M"),
+            "mes": mes,
+        }
+    )
 
 
 def clave_mes_actual():
@@ -340,10 +375,57 @@ class MiPlataApp:
             self.content,
         )
 
+        self.page.pubsub.subscribe_topic(self._canal(), self._al_cambiar_en_otro)
         self.mostrar_pagina("inicio")
 
-    def _guardar_datos(self):
-        self.cuentas.guardar_datos(self.usuario_id, normalizar_datos(self.datos))
+    # -------- DATOS COMPARTIDOS ENTRE DISPOSITIVOS --------
+    def _canal(self):
+        return f"cuenta-{self.usuario_id}"
+
+    def _avisar(self):
+        self.page.pubsub.send_others_on_topic(self._canal(), "cambio")
+
+    async def _al_cambiar_en_otro(self, _canal, _mensaje):
+        """Otro dispositivo de esta cuenta guardó algo: se muestra al momento."""
+        # En las pantallas con formularios no se redibuja, para no borrar lo que
+        # se está escribiendo; ahí los datos se releen al guardar o al cambiar.
+        if self.pagina_actual in ("inicio", "historial", "estadisticas"):
+            self.mostrar_pagina(self.pagina_actual)
+
+    def _recargar(self):
+        try:
+            self.datos = normalizar_datos(self.cuentas.cargar_datos(self.usuario_id))
+            self.cierres = self.cuentas.cargar_cierres(self.usuario_id)
+        except ErrorCuenta as ex:
+            self._toast(str(ex), ACCENT_RED_DARK)
+
+    def _modificar(self, cambio):
+        """Aplica cambio(datos) sobre lo último guardado, no sobre lo que se ve.
+
+        Así no se pisa lo que otro dispositivo haya guardado mientras tanto.
+        Devuelve False, con aviso en pantalla, si no se pudo.
+        """
+
+        def aplicar(guardados):
+            datos = normalizar_datos(guardados)
+            cambio(datos)
+            return datos
+
+        try:
+            self.datos = self.cuentas.modificar_datos(self.usuario_id, aplicar)
+        except ErrorCambio as ex:
+            self._toast(str(ex), ACCENT_RED_DARK)
+            self.mostrar_pagina(self.pagina_actual)
+            return False
+        except ErrorCuenta as ex:
+            self._toast(str(ex), ACCENT_RED_DARK)
+            return False
+        self._avisar()
+        return True
+
+    def _salir(self):
+        self.page.pubsub.unsubscribe_all()
+        self.al_salir()
 
     def moneda(self):
         return self.datos["ajustes"].get("moneda", "S/")
@@ -458,6 +540,7 @@ class MiPlataApp:
 
     # -------- NAVEGACIÓN --------
     def mostrar_pagina(self, pagina):
+        self._recargar()
         self._refrescar_selector_mes()
         self.pagina_actual = pagina
         nav_map = {
@@ -552,7 +635,7 @@ class MiPlataApp:
                                 ft.OutlinedButton(
                                     "Cerrar sesión",
                                     icon=ft.Icons.LOGOUT,
-                                    on_click=lambda _: self.al_salir(),
+                                    on_click=lambda _: self._salir(),
                                 ),
                             ],
                         ),
@@ -779,18 +862,17 @@ class MiPlataApp:
                 self._toast("Ingresa un monto numérico mayor a 0.", ACCENT_RED_DARK)
                 return
 
-            self.datos["movimientos"].append(
-                {
-                    "id": int(datetime.now().timestamp() * 1000),
-                    "tipo": tipo_dd.value or "Gasto",
-                    "categoria": cat_dd.value or "Comida",
-                    "concepto": concepto,
-                    "monto": round(monto, 2),
-                    "fecha": datetime.now().strftime("%d/%m/%Y - %H:%M"),
-                    "mes": self.mes_seleccionado,
-                }
-            )
-            self._guardar_datos()
+            if not self._modificar(
+                lambda datos: agregar_movimiento(
+                    datos,
+                    tipo_dd.value or "Gasto",
+                    cat_dd.value or "Comida",
+                    concepto,
+                    monto,
+                    self.mes_seleccionado,
+                )
+            ):
+                return
             self._toast("Tu movimiento se guardó.", ACCENT_GREEN_DARK)
             self.mostrar_pagina("inicio")
 
@@ -841,17 +923,18 @@ class MiPlataApp:
             except ValueError:
                 self._toast("Ingresa concepto y monto mayor a 0.", ACCENT_RED_DARK)
                 return
-            nuevo_id = max([r.get("id", 0) for r in self.datos["recurrentes"]] + [0]) + 1
-            self.datos["recurrentes"].append(
-                {
-                    "id": nuevo_id,
-                    "tipo": v_tipo.value or "Gasto",
-                    "categoria": v_cat.value or "Otros",
-                    "concepto": conc,
-                    "monto": round(monto, 2),
-                }
-            )
-            self._guardar_datos()
+            if not self._modificar(
+                lambda datos: datos["recurrentes"].append(
+                    {
+                        "id": siguiente_id(datos["recurrentes"]),
+                        "tipo": v_tipo.value or "Gasto",
+                        "categoria": v_cat.value or "Otros",
+                        "concepto": conc,
+                        "monto": round(monto, 2),
+                    }
+                )
+            ):
+                return
             self._toast("Plantilla guardada.", ACCENT_GREEN_DARK)
             self.mostrar_pagina("recurrentes")
 
@@ -913,24 +996,26 @@ class MiPlataApp:
             )
 
     def _aplicar_recurrente(self, rec):
-        self.datos["movimientos"].append(
-            {
-                "id": int(datetime.now().timestamp() * 1000),
-                "tipo": rec["tipo"],
-                "categoria": rec["categoria"],
-                "concepto": rec["concepto"],
-                "monto": round(float(rec["monto"]), 2),
-                "fecha": datetime.now().strftime("%d/%m/%Y - %H:%M"),
-                "mes": self.mes_seleccionado,
-            }
-        )
-        self._guardar_datos()
+        if not self._modificar(
+            lambda datos: agregar_movimiento(
+                datos,
+                rec["tipo"],
+                rec["categoria"],
+                rec["concepto"],
+                float(rec["monto"]),
+                self.mes_seleccionado,
+            )
+        ):
+            return
         self._toast(f"Aplicado '{rec['concepto']}' a {etiqueta_mes(self.mes_seleccionado)}.", ACCENT_GREEN_DARK)
         self.mostrar_pagina("inicio")
 
     def _borrar_recurrente(self, rid):
-        self.datos["recurrentes"] = [r for r in self.datos["recurrentes"] if r.get("id") != rid]
-        self._guardar_datos()
+        def quitar(datos):
+            datos["recurrentes"] = [r for r in datos["recurrentes"] if r.get("id") != rid]
+
+        if not self._modificar(quitar):
+            return
         self._toast("Plantilla eliminada.", ACCENT_RED_DARK)
         self.mostrar_pagina("recurrentes")
 
@@ -1146,13 +1231,18 @@ class MiPlataApp:
             except ValueError:
                 self._toast("Revisa concepto y monto.", ACCENT_RED_DARK)
                 return
-            mov["concepto"] = conc
-            mov["monto"] = round(monto, 2)
-            mov["tipo"] = dd_tipo.value or "Gasto"
-            mov["categoria"] = dd_cat.value or "Otros"
-            self._guardar_datos()
+
+            def editar(datos):
+                buscar_por_id(datos["movimientos"], mov["id"], "Ese movimiento").update(
+                    concepto=conc,
+                    monto=round(monto, 2),
+                    tipo=dd_tipo.value or "Gasto",
+                    categoria=dd_cat.value or "Otros",
+                )
+
             self._cerrar_dialogo(dlg)
-            self.mostrar_pagina("historial")
+            if self._modificar(editar):
+                self.mostrar_pagina("historial")
 
         dlg.actions = [
             ft.TextButton("Cancelar", on_click=lambda _: self._cerrar_dialogo(dlg)),
@@ -1162,10 +1252,11 @@ class MiPlataApp:
 
     def eliminar_movimiento(self, mov_id):
         def _borrar():
-            self.datos["movimientos"] = [
-                m for m in self.datos["movimientos"] if m.get("id") != mov_id
-            ]
-            self._guardar_datos()
+            def quitar(datos):
+                datos["movimientos"] = [m for m in datos["movimientos"] if m.get("id") != mov_id]
+
+            if not self._modificar(quitar):
+                return
             self._toast("Movimiento eliminado.", ACCENT_RED_DARK)
             self.mostrar_pagina("historial")
 
@@ -1267,14 +1358,17 @@ class MiPlataApp:
             except ValueError:
                 self._toast("Datos inválidos.", ACCENT_RED_DARK)
                 return
-            nuevo_id = max([m.get("id", 0) for m in self.datos["metas"]] + [0]) + 1
-            self.datos["metas"].append(
-                {"id": nuevo_id, "nombre": nom, "objetivo": round(obj, 2), "ahorrado": 0.0}
-            )
-            self.datos["meta_activa_id"] = nuevo_id
-            self._guardar_datos()
+
+            def crear(datos):
+                nuevo_id = siguiente_id(datos["metas"])
+                datos["metas"].append(
+                    {"id": nuevo_id, "nombre": nom, "objetivo": round(obj, 2), "ahorrado": 0.0}
+                )
+                datos["meta_activa_id"] = nuevo_id
+
             self._cerrar_dialogo(dlg)
-            self.mostrar_pagina("metas")
+            if self._modificar(crear):
+                self.mostrar_pagina("metas")
 
         dlg.actions = [
             ft.TextButton("Cancelar", on_click=lambda _: self._cerrar_dialogo(dlg)),
@@ -1283,9 +1377,12 @@ class MiPlataApp:
         self._abrir_dialogo(dlg)
 
     def activar_meta(self, meta_id):
-        self.datos["meta_activa_id"] = meta_id
-        self._guardar_datos()
-        self.mostrar_pagina("metas")
+        def activar(datos):
+            buscar_por_id(datos["metas"], meta_id, "Esa meta")
+            datos["meta_activa_id"] = meta_id
+
+        if self._modificar(activar):
+            self.mostrar_pagina("metas")
 
     def aportar_a_meta(self, meta=None):
         meta = meta or self._meta_activa()
@@ -1307,25 +1404,28 @@ class MiPlataApp:
                 self._toast("Monto inválido.", ACCENT_RED_DARK)
                 return
 
-            antes = float(meta.get("ahorrado", 0.0))
-            objetivo = float(meta.get("objetivo", 400.0))
-            meta["ahorrado"] = round(antes + monto, 2)
+            alcanzada = []
 
-            if self.descontar_meta_del_saldo():
-                self.datos["movimientos"].append(
-                    {
-                        "id": int(datetime.now().timestamp() * 1000),
-                        "tipo": "Gasto",
-                        "categoria": "Otros",
-                        "concepto": f"Aporte meta: {meta.get('nombre', 'Meta')}",
-                        "monto": round(monto, 2),
-                        "fecha": datetime.now().strftime("%d/%m/%Y - %H:%M"),
-                        "mes": self.mes_seleccionado,
-                    }
-                )
-            self._guardar_datos()
+            def aportar(datos):
+                actual = buscar_por_id(datos["metas"], meta["id"], "Esa meta")
+                antes = float(actual.get("ahorrado", 0.0))
+                actual["ahorrado"] = round(antes + monto, 2)
+                if antes < float(actual.get("objetivo", 400.0)) <= actual["ahorrado"]:
+                    alcanzada.append(True)
+                if datos["ajustes"]["descontar_meta_del_saldo"]:
+                    agregar_movimiento(
+                        datos,
+                        "Gasto",
+                        "Otros",
+                        f"Aporte meta: {actual.get('nombre', 'Meta')}",
+                        monto,
+                        self.mes_seleccionado,
+                    )
+
             self._cerrar_dialogo(dlg)
-            if antes < objetivo <= meta["ahorrado"]:
+            if not self._modificar(aportar):
+                return
+            if alcanzada:
                 self._toast(f"🎉 ¡Meta alcanzada: {meta.get('nombre')}!", ACCENT_GREEN_DARK)
             else:
                 self._toast("Aporte guardado.", ACCENT_GREEN_DARK)
@@ -1358,11 +1458,16 @@ class MiPlataApp:
             except ValueError:
                 self._toast("Objetivo inválido.", ACCENT_RED_DARK)
                 return
-            meta["nombre"] = (e_nom.value or "").strip() or "Mi meta"
-            meta["objetivo"] = round(obj, 2)
-            self._guardar_datos()
+
+            def editar(datos):
+                buscar_por_id(datos["metas"], meta["id"], "Esa meta").update(
+                    nombre=(e_nom.value or "").strip() or "Mi meta",
+                    objetivo=round(obj, 2),
+                )
+
             self._cerrar_dialogo(dlg)
-            self.mostrar_pagina("metas")
+            if self._modificar(editar):
+                self.mostrar_pagina("metas")
 
         dlg.actions = [
             ft.TextButton("Cancelar", on_click=lambda _: self._cerrar_dialogo(dlg)),
@@ -1372,11 +1477,16 @@ class MiPlataApp:
 
     def eliminar_meta(self, meta_id):
         def _borrar():
-            self.datos["metas"] = [m for m in self.datos["metas"] if m.get("id") != meta_id]
-            if self.datos.get("meta_activa_id") == meta_id:
-                self.datos["meta_activa_id"] = self.datos["metas"][0]["id"]
-            self._guardar_datos()
-            self.mostrar_pagina("metas")
+            def quitar(datos):
+                quedan = [m for m in datos["metas"] if m.get("id") != meta_id]
+                if not quedan:
+                    raise ErrorCambio("Debe quedar al menos una meta.")
+                datos["metas"] = quedan
+                if datos["meta_activa_id"] == meta_id:
+                    datos["meta_activa_id"] = quedan[0]["id"]
+
+            if self._modificar(quitar):
+                self.mostrar_pagina("metas")
 
         self._confirmar("Eliminar meta", "¿Eliminar esta meta?", _borrar)
 
@@ -1399,18 +1509,18 @@ class MiPlataApp:
             except ValueError:
                 self._toast("Ingresa persona y monto válido.", ACCENT_RED_DARK)
                 return
-            nuevo_id = max([d.get("id", 0) for d in self.datos["deudas"]] + [0]) + 1
-            self.datos["deudas"].append(
-                {
-                    "id": nuevo_id,
-                    "tipo": v_dir.value or "Por cobrar",
-                    "persona": persona,
-                    "total": round(monto, 2),
-                    "pendiente": round(monto, 2),
-                }
-            )
-            self._guardar_datos()
-            self.mostrar_pagina("deudas")
+            if self._modificar(
+                lambda datos: datos["deudas"].append(
+                    {
+                        "id": siguiente_id(datos["deudas"]),
+                        "tipo": v_dir.value or "Por cobrar",
+                        "persona": persona,
+                        "total": round(monto, 2),
+                        "pendiente": round(monto, 2),
+                    }
+                )
+            ):
+                self.mostrar_pagina("deudas")
 
         self.content.controls.append(
             card_box(
@@ -1484,10 +1594,19 @@ class MiPlataApp:
             except ValueError:
                 self._toast("Monto de abono inválido.", ACCENT_RED_DARK)
                 return
-            deuda["pendiente"] = round(max(0.0, pend - abono), 2)
-            self._guardar_datos()
+
+            def abonar(datos):
+                actual = buscar_por_id(datos["deudas"], deuda["id"], "Esa deuda")
+                queda = float(actual.get("pendiente", 0.0))
+                if abono > queda:
+                    raise ErrorCambio(
+                        f"No se guardó: ahora solo quedan {self.formato_dinero(queda)} pendientes."
+                    )
+                actual["pendiente"] = round(queda - abono, 2)
+
             self._cerrar_dialogo(dlg)
-            self.mostrar_pagina("deudas")
+            if self._modificar(abonar):
+                self.mostrar_pagina("deudas")
 
         dlg.actions = [
             ft.TextButton("Cancelar", on_click=lambda _: self._cerrar_dialogo(dlg)),
@@ -1496,9 +1615,11 @@ class MiPlataApp:
         self._abrir_dialogo(dlg)
 
     def _borrar_deuda(self, did):
-        self.datos["deudas"] = [d for d in self.datos["deudas"] if d.get("id") != did]
-        self._guardar_datos()
-        self.mostrar_pagina("deudas")
+        def quitar(datos):
+            datos["deudas"] = [d for d in datos["deudas"] if d.get("id") != did]
+
+        if self._modificar(quitar):
+            self.mostrar_pagina("deudas")
 
     # -------- PÁGINA 8: AJUSTES --------
     def page_ajustes(self):
@@ -1516,6 +1637,7 @@ class MiPlataApp:
             value=self.descontar_meta_del_saldo(),
         )
 
+        al_abrir = {clave: dict(self.datos[clave]) for clave in ("ajustes", "presupuestos")}
         entradas_pres = {}
         pres_controls = []
         for nombre, emoji, _ in CATEGORIAS:
@@ -1537,11 +1659,22 @@ class MiPlataApp:
                 except ValueError:
                     self._toast(f"Revisa el presupuesto de {nombre}.", ACCENT_RED_DARK)
                     return
-            self.datos["ajustes"]["moneda"] = v_mon.value or "S/"
-            self.datos["ajustes"]["confirmaciones"] = bool(v_conf.value)
-            self.datos["ajustes"]["descontar_meta_del_saldo"] = bool(v_desc.value)
-            self.datos["presupuestos"].update(nuevos_pres)
-            self._guardar_datos()
+            nuevos_aj = {
+                "moneda": v_mon.value or "S/",
+                "confirmaciones": bool(v_conf.value),
+                "descontar_meta_del_saldo": bool(v_desc.value),
+            }
+
+            def cambiar(datos):
+                # Solo lo que se tocó en esta pantalla, para no deshacer ajustes
+                # hechos en otro dispositivo.
+                for clave, nuevos in (("ajustes", nuevos_aj), ("presupuestos", nuevos_pres)):
+                    for nombre, valor in nuevos.items():
+                        if valor != al_abrir[clave].get(nombre):
+                            datos[clave][nombre] = valor
+
+            if not self._modificar(cambiar):
+                return
             self._toast("Ajustes guardados.", ACCENT_GREEN_DARK)
             self.mostrar_pagina("ajustes")
 
@@ -1686,21 +1819,26 @@ class MiPlataApp:
 
     # -------- CIERRE Y BORRADO DE MES --------
     def cerrar_mes_actual(self):
-        ingresos, gastos, saldo, _, movs = self._resumen_mes()
+        mes = self.mes_seleccionado
+        saldo = self._resumen_de_mes(mes)[2]
 
         def _cerrar():
-            self.cierres.append(
-                {
-                    "mes": self.mes_seleccionado,
-                    "etiqueta": etiqueta_mes(self.mes_seleccionado),
-                    "fecha_cierre": datetime.now().strftime("%d/%m/%Y %H:%M"),
-                    "ingresos": round(ingresos, 2),
-                    "gastos": round(gastos, 2),
-                    "saldo": round(saldo, 2),
-                    "cantidad_movimientos": len(movs),
-                }
-            )
-            self.cuentas.guardar_cierres(self.usuario_id, self.cierres)
+            self._recargar()
+            ingresos, gastos, saldo, _, movs = self._resumen_de_mes(mes)
+            cierre = {
+                "mes": mes,
+                "etiqueta": etiqueta_mes(mes),
+                "fecha_cierre": datetime.now().strftime("%d/%m/%Y %H:%M"),
+                "ingresos": round(ingresos, 2),
+                "gastos": round(gastos, 2),
+                "saldo": round(saldo, 2),
+                "cantidad_movimientos": len(movs),
+            }
+            try:
+                self.cuentas.agregar_cierres(self.usuario_id, [cierre])
+            except ErrorCuenta as ex:
+                self._toast(str(ex), ACCENT_RED_DARK)
+                return
             self._toast("Cierre guardado.", ACCENT_GREEN_DARK)
             self.mostrar_pagina("ajustes")
 
@@ -1711,11 +1849,14 @@ class MiPlataApp:
         )
 
     def borrar_mes_actual(self):
+        mes = self.mes_seleccionado
+
         def _borrar():
-            self.datos["movimientos"] = [
-                m for m in self.datos["movimientos"] if m.get("mes") != self.mes_seleccionado
-            ]
-            self._guardar_datos()
+            def quitar(datos):
+                datos["movimientos"] = [m for m in datos["movimientos"] if m.get("mes") != mes]
+
+            if not self._modificar(quitar):
+                return
             self._toast("Se borraron los movimientos del mes.", ACCENT_RED_DARK)
             self.mostrar_pagina("inicio")
 
@@ -1902,9 +2043,25 @@ class PantallaAcceso:
         MiPlataApp(self.page, self.cuentas, usuario_id, usuario, al_salir=self.mostrar)
 
 
+_cuentas = None
+
+
+def obtener_cuentas():
+    """Una sola conexión a la base, compartida por todas las sesiones."""
+    global _cuentas
+    if _cuentas is None:
+        _cuentas = Cuentas()
+    return _cuentas
+
+
 def main(page: ft.Page):
-    PantallaAcceso(page, Cuentas())
+    PantallaAcceso(page, obtener_cuentas())
 
 
 if __name__ == "__main__":
-    ft.run(main, view=ft.AppView.WEB_BROWSER)
+    obtener_cuentas()  # Si falta configurar la base, falla aquí y no al entrar.
+    puerto = os.environ.get("PORT")
+    if puerto:  # Lo definen Render y servicios similares.
+        ft.run(main, view=None, host="0.0.0.0", port=int(puerto))
+    else:
+        ft.run(main, view=ft.AppView.WEB_BROWSER)

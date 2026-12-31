@@ -1,7 +1,9 @@
-"""Tareas del dueño de la app. Se ejecuta en la computadora donde corre MI PLATA.
+"""Tareas del dueño de la app. Se ejecuta desde la carpeta del proyecto.
 
     python administrar.py importar USUARIO   Pasa los datos antiguos (mi_plata.db) a esa cuenta
     python administrar.py clave USUARIO      Pone una contraseña nueva si alguien la olvidó
+
+Trabaja sobre la base de esta computadora o, si defines DATABASE_URL, sobre la de internet.
 """
 import getpass
 import json
@@ -29,8 +31,8 @@ def importar(cuentas, usuario, db_antigua=DB_ANTIGUA):
     if fila is None:
         raise ErrorCuenta("La base antigua no tiene datos.")
     datos = json.loads(fila["valor_json"])
-    cuentas.guardar_cierres(usuario_id, cierres)
-    cuentas.guardar_datos(usuario_id, datos)
+    cuentas.modificar_datos(usuario_id, lambda _: datos)
+    cuentas.agregar_cierres(usuario_id, cierres)
     return len(datos.get("movimientos", [])), len(cierres)
 
 
@@ -39,8 +41,8 @@ def main(args):
         print(__doc__)
         return 2
     accion, usuario = args
-    cuentas = Cuentas()
     try:
+        cuentas = Cuentas()
         if accion == "importar":
             movimientos, cierres = importar(cuentas, usuario)
             print(f"Listo: {movimientos} movimientos y {cierres} cierres copiados a '{usuario}'.")
