@@ -1,4 +1,4 @@
-# Publicar MI PLATA en Render
+# Publicar Mi Finanzas en Render
 
 La app necesita un **Web Service** de Python y una base **Postgres**. Un "Static
 Site" con la carpeta `build/web` no sirve: no hay servidor que guarde las cuentas.
@@ -23,6 +23,9 @@ contraseña dentro: no la subas a GitHub ni la compartas.
 | Start Command | `python main.py` |
 | Environment → `DATABASE_URL` | la dirección del paso 1 |
 | Instancias | 1 |
+
+Las fechas usan la hora de Perú. Para otro país, agrega la variable
+`MI_PLATA_ZONA`, por ejemplo `America/Bogota`.
 
 Si falta `DATABASE_URL`, la app no arranca y lo dice en los Logs. Es a
 propósito: sin base, las cuentas se perderían en el siguiente reinicio.

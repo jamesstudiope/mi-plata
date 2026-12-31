@@ -313,16 +313,7 @@ class Cuentas:
             # Reserva la cuenta en Postgres; en SQLite ya lo hizo BEGIN IMMEDIATE.
             ejecutar("UPDATE usuarios SET fallos = fallos WHERE id = ?", (usuario_id,))
             datos = cambio(self._leer_datos(ejecutar, usuario_id))
-            ejecutar(
-                """
-                INSERT INTO datos_usuario (usuario_id, valor_json, actualizado_en)
-                VALUES (?, ?, ?)
-                ON CONFLICT (usuario_id) DO UPDATE SET
-                    valor_json = excluded.valor_json,
-                    actualizado_en = excluded.actualizado_en
-                """,
-                (usuario_id, json.dumps(datos, ensure_ascii=False), datetime.now().isoformat()),
-            )
+            self._escribir_datos(ejecutar, usuario_id, datos)
         return datos
 
     def cargar_cierres(self, usuario_id):
@@ -334,23 +325,48 @@ class Cuentas:
             ).fetchall()
         return [dict(f) for f in filas]
 
+    @staticmethod
+    def _escribir_datos(ejecutar, usuario_id, datos):
+        ejecutar(
+            """
+            INSERT INTO datos_usuario (usuario_id, valor_json, actualizado_en)
+            VALUES (?, ?, ?)
+            ON CONFLICT (usuario_id) DO UPDATE SET
+                valor_json = excluded.valor_json,
+                actualizado_en = excluded.actualizado_en
+            """,
+            (usuario_id, json.dumps(datos, ensure_ascii=False), datetime.now().isoformat()),
+        )
+
+    @staticmethod
+    def _insertar_cierres(ejecutar, usuario_id, cierres):
+        for c in cierres:
+            ejecutar(
+                """
+                INSERT INTO cierres_usuario
+                (usuario_id, mes, etiqueta, fecha_cierre, ingresos, gastos, saldo, cantidad_movimientos)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    usuario_id,
+                    c.get("mes", ""),
+                    c.get("etiqueta", ""),
+                    c.get("fecha_cierre", ""),
+                    float(c.get("ingresos", 0.0)),
+                    float(c.get("gastos", 0.0)),
+                    float(c.get("saldo", 0.0)),
+                    int(c.get("cantidad_movimientos", 0)),
+                ),
+            )
+
     def agregar_cierres(self, usuario_id, cierres):
         with self._conn() as ejecutar:
-            for c in cierres:
-                ejecutar(
-                    """
-                    INSERT INTO cierres_usuario
-                    (usuario_id, mes, etiqueta, fecha_cierre, ingresos, gastos, saldo, cantidad_movimientos)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        usuario_id,
-                        c.get("mes", ""),
-                        c.get("etiqueta", ""),
-                        c.get("fecha_cierre", ""),
-                        float(c.get("ingresos", 0.0)),
-                        float(c.get("gastos", 0.0)),
-                        float(c.get("saldo", 0.0)),
-                        int(c.get("cantidad_movimientos", 0)),
-                    ),
-                )
+            self._insertar_cierres(ejecutar, usuario_id, cierres)
+
+    def reemplazar_todo(self, usuario_id, datos, cierres):
+        """Restaura una copia de seguridad: cambia todo lo de la cuenta, o nada si falla."""
+        with self._conn() as ejecutar:
+            ejecutar("UPDATE usuarios SET fallos = fallos WHERE id = ?", (usuario_id,))
+            self._escribir_datos(ejecutar, usuario_id, datos)
+            ejecutar("DELETE FROM cierres_usuario WHERE usuario_id = ?", (usuario_id,))
+            self._insertar_cierres(ejecutar, usuario_id, cierres)
