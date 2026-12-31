@@ -1780,32 +1780,82 @@ class MiPlataApp:
 
     # ===== BLOQUE 1 - TORTA =====
     def crear_grafico_torta(self):
-        try:
-            categorias = {}
-            for g in getattr(self, 'gastos', []) + getattr(self, 'movimientos', []):
-                if isinstance(g, dict):
-                    tipo = g.get('tipo', 'Gasto')
-                    cat = g.get('categoria', 'Otros')
-                    monto = float(g.get('monto', 0))
-                else:
-                    tipo = getattr(g, 'tipo', 'Gasto')
-                    cat = getattr(g, 'categoria', 'Otros')
-                    monto = float(getattr(g, 'monto', 0))
-                if 'gasto' in str(tipo).lower() and monto > 0:
-                    categorias[cat] = categorias.get(cat, 0) + monto
-            if not categorias:
-                categorias = {"Comida": 1000, "Alquiler": 1000, "Ropa": 200, "Diversión": 150, "Otros": 70}
-        except:
-            categorias = {"Comida": 1000, "Alquiler": 1000, "Ropa": 200, "Diversión": 150, "Otros": 70}
-        total = sum(categorias.values()) or 1
-        colores = [ft.Colors.RED_400, ft.Colors.TEAL_400, ft.Colors.AMBER_400, ft.Colors.PURPLE_400, ft.Colors.GREEN_400, ft.Colors.ORANGE_400]
-        secciones = []
-        leyenda = []
-        for i, (nombre, valor) in enumerate(categorias.items()):
-            porc = valor / total * 100
-            secciones.append(fch.PieChartSection(value=valor, title=f"{porc:.0f}%", color=colores[i % len(colores)], radius=55))
-            leyenda.append(ft.Row([ft.Container(width=12, height=12, bgcolor=colores[i % len(colores)], border_radius=6), ft.Text(f"{nombre} - S/ {valor:.2f} ({porc:.1f}%)", size=13)], spacing=8))
-        return ft.Container(content=ft.Column([ft.Text("🥧 ¿EN QUE GASTE?", size=17, color=ft.Colors.BLACK, weight="bold"), fch.PieChart(sections=secciones, sections_space=2, center_space_radius=35, width=220, height=220), ft.Column(leyenda, spacing=4), ft.Text(f"Total gastado: S/ {total:.2f}", weight="bold", text_align="center")], horizontal_alignment="center"), padding=16, border_radius=16, bgcolor=ft.Colors.WHITE, margin=ft.Margin.only(top=10, bottom=10))
+        """Torta con los gastos reales del mes seleccionado, agrupados por categoría."""
+        _, _, _, por_cat, _ = self._resumen_mes()
+        categorias = sorted(
+            ((cat, monto) for cat, monto in por_cat.items() if monto > 0),
+            key=lambda x: x[1],
+            reverse=True,
+        )
+        total = sum(monto for _, monto in categorias)
+
+        controles = [
+            ft.Text("🥧 ¿EN QUE GASTE?", size=17, color=ft.Colors.BLACK, weight=ft.FontWeight.BOLD),
+        ]
+        if not categorias:
+            controles.append(
+                ft.Text(
+                    f"Aún no hay gastos en {etiqueta_mes(self.mes_seleccionado)}.",
+                    size=13,
+                    color=ft.Colors.BLACK,
+                )
+            )
+        else:
+            secciones = []
+            leyenda = []
+            for nombre, monto in categorias:
+                porc = monto / total * 100
+                color = COLOR_MAP.get(nombre, ACCENT_CYAN)
+                secciones.append(
+                    fch.PieChartSection(
+                        value=monto,
+                        # En porciones muy finas el texto no entra; el % queda en la leyenda.
+                        title=f"{porc:.0f}%" if porc >= 5 else "",
+                        title_style=ft.TextStyle(
+                            size=13, color=ft.Colors.WHITE, weight=ft.FontWeight.BOLD
+                        ),
+                        color=color,
+                        radius=55,
+                    )
+                )
+                leyenda.append(
+                    ft.Row(
+                        spacing=8,
+                        controls=[
+                            ft.Container(width=12, height=12, bgcolor=color, border_radius=6),
+                            ft.Text(
+                                f"{nombre} - {self.formato_dinero(monto)} ({porc:.1f}%)",
+                                size=13,
+                                color=ft.Colors.BLACK,
+                            ),
+                        ],
+                    )
+                )
+            controles += [
+                fch.PieChart(
+                    sections=secciones,
+                    sections_space=2,
+                    center_space_radius=35,
+                    width=220,
+                    height=220,
+                ),
+                ft.Column(leyenda, spacing=4),
+                ft.Text(
+                    f"Total gastado: {self.formato_dinero(total)}",
+                    color=ft.Colors.BLACK,
+                    weight=ft.FontWeight.BOLD,
+                ),
+            ]
+
+        return ft.Container(
+            content=ft.Column(
+                controles, horizontal_alignment=ft.CrossAxisAlignment.CENTER
+            ),
+            padding=16,
+            border_radius=16,
+            bgcolor=ft.Colors.WHITE,
+            margin=ft.Margin.only(top=10, bottom=10),
+        )
     # ===== FIN BLOQUE 1 - TORTA =====
 
 
