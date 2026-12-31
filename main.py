@@ -1,6 +1,7 @@
 import csv
 import json
 import os
+import re
 import sqlite3
 from datetime import datetime
 import flet as ft
@@ -52,6 +53,26 @@ def truncar(texto, max_len=28):
     if len(texto) <= max_len:
         return texto
     return texto[: max_len - 1].rstrip() + "…"
+
+
+def leer_monto(texto):
+    """Convierte lo que escribe el usuario en un monto con 2 decimales.
+
+    Acepta coma o punto: "1500", "1,500", "1,500.50", "1.500,50", "12,50".
+    Un separador seguido de exactamente 3 cifras se toma como miles
+    ("1,500" y "1.500" son mil quinientos), salvo que empiece en 0 ("0.500").
+    Lanza ValueError si el texto no es un monto claro.
+    """
+    limpio = re.sub(r"^(S/\.?|MX\$|\$|€)\s*", "", str(texto or "").strip(), flags=re.IGNORECASE)
+    if re.fullmatch(r"[0-9]{1,15}", limpio):
+        return float(limpio)
+    if re.fullmatch(r"[1-9][0-9]{0,2}(,[0-9]{3}){1,4}(\.[0-9]{1,2})?", limpio):
+        return float(limpio.replace(",", ""))
+    if re.fullmatch(r"[1-9][0-9]{0,2}(\.[0-9]{3}){1,4}(,[0-9]{1,2})?", limpio):
+        return float(limpio.replace(".", "").replace(",", "."))
+    if re.fullmatch(r"([0-9]{0,15}[.,][0-9]{1,2}|0[.,][0-9]+)", limpio):
+        return round(float(limpio.replace(",", ".")), 2)
+    raise ValueError(f"Monto no válido: {texto!r}")
 
 
 def clave_mes_actual():
@@ -833,12 +854,11 @@ class MiPlataApp:
 
         def guardar(_):
             concepto = (e_concepto.value or "").strip()
-            monto_txt = (e_monto.value or "").strip().replace(",", ".")
             if not concepto:
                 self._toast("Escribe un concepto para el movimiento.", ACCENT_RED_DARK)
                 return
             try:
-                monto = float(monto_txt)
+                monto = leer_monto(e_monto.value)
                 if monto <= 0:
                     raise ValueError
             except ValueError:
@@ -901,7 +921,7 @@ class MiPlataApp:
         def agregar(_):
             conc = (e_conc.value or "").strip()
             try:
-                monto = float((e_monto.value or "0").strip().replace(",", "."))
+                monto = leer_monto(e_monto.value)
                 if not conc or monto <= 0:
                     raise ValueError
             except ValueError:
@@ -1206,7 +1226,7 @@ class MiPlataApp:
         def guardar(_):
             conc = (e_conc.value or "").strip()
             try:
-                monto = float((e_monto.value or "0").strip().replace(",", "."))
+                monto = leer_monto(e_monto.value)
                 if not conc or monto <= 0:
                     raise ValueError
             except ValueError:
@@ -1327,7 +1347,7 @@ class MiPlataApp:
         def guardar(_):
             nom = (e_nom.value or "").strip()
             try:
-                obj = float((e_obj.value or "0").replace(",", "."))
+                obj = leer_monto(e_obj.value)
                 if not nom or obj <= 0:
                     raise ValueError
             except ValueError:
@@ -1366,7 +1386,7 @@ class MiPlataApp:
 
         def guardar(_):
             try:
-                monto = float((e_monto.value or "0").replace(",", "."))
+                monto = leer_monto(e_monto.value)
                 if monto <= 0:
                     raise ValueError
             except ValueError:
@@ -1418,7 +1438,7 @@ class MiPlataApp:
 
         def guardar(_):
             try:
-                obj = float((e_obj.value or "0").replace(",", "."))
+                obj = leer_monto(e_obj.value)
                 if obj <= 0:
                     raise ValueError
             except ValueError:
@@ -1459,7 +1479,7 @@ class MiPlataApp:
         def agregar(_):
             persona = (e_persona.value or "").strip()
             try:
-                monto = float((e_monto.value or "0").replace(",", "."))
+                monto = leer_monto(e_monto.value)
                 if not persona or monto <= 0:
                     raise ValueError
             except ValueError:
@@ -1544,7 +1564,7 @@ class MiPlataApp:
 
         def guardar(_):
             try:
-                abono = float((e_abono.value or "0").replace(",", "."))
+                abono = leer_monto(e_abono.value)
                 if abono <= 0 or abono > pend:
                     raise ValueError
             except ValueError:
@@ -1594,15 +1614,19 @@ class MiPlataApp:
             pres_controls.append(ent)
 
         def guardar_aj(_):
+            # Se validan todos los topes antes de cambiar nada: un error de
+            # escritura no debe borrar un presupuesto en silencio.
+            nuevos_pres = {}
+            for nombre, ent in entradas_pres.items():
+                try:
+                    nuevos_pres[nombre] = leer_monto((ent.value or "").strip() or "0")
+                except ValueError:
+                    self._toast(f"Revisa el presupuesto de {nombre}.", ACCENT_RED_DARK)
+                    return
             self.datos["ajustes"]["moneda"] = v_mon.value or "S/"
             self.datos["ajustes"]["confirmaciones"] = bool(v_conf.value)
             self.datos["ajustes"]["descontar_meta_del_saldo"] = bool(v_desc.value)
-            for nombre, ent in entradas_pres.items():
-                try:
-                    val = max(0.0, float((ent.value or "0").strip().replace(",", ".")))
-                except ValueError:
-                    val = 0.0
-                self.datos["presupuestos"][nombre] = round(val, 2)
+            self.datos["presupuestos"].update(nuevos_pres)
             guardar_datos(self.datos)
             self._toast("Ajustes guardados en SQLite.", ACCENT_GREEN_DARK)
             self.mostrar_pagina("ajustes")
