@@ -2,3 +2,5 @@ flet==1.1.4
 flet-web==1.1.4
 flet-charts==1.1.4
 psycopg[binary,pool]==3.3.11
+fpdf2==2.9.1
+tzdata==2026.6
