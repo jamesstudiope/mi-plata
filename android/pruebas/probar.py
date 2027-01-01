@@ -73,7 +73,7 @@ class Pagina:
         pid = esperar("la app está abierta", lambda: shell(f"pidof {APP}").strip())
         adb("forward", "tcp:9222", f"localabstract:webview_devtools_remote_{pid}")
         destino = esperar("la página abrió", self._destino, 90)
-        self.ws = connect(destino, max_size=None)
+        self.ws = connect(destino, max_size=None).__enter__()
 
     @staticmethod
     def _destino():

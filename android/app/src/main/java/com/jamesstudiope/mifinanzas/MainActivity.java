@@ -7,6 +7,7 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Insets;
@@ -65,6 +66,7 @@ public class MainActivity extends Activity {
     private String puente;
     private String enlace;
     private boolean fallo;
+    private int reintentos;
     private long ultimoAtras;
     private ValueCallback<Uri[]> alElegir;
 
@@ -134,8 +136,13 @@ public class MainActivity extends Activity {
     }
 
     private void cargar() {
-        fallo = false;
+        reintentos = 3;
         mostrarAviso("Abriendo tus finanzas…", "La primera vez del día puede tardar un minuto.", true);
+        pedirPagina();
+    }
+
+    private void pedirPagina() {
+        fallo = false;
         web.loadUrl(enlace);
     }
 
@@ -323,6 +330,11 @@ public class MainActivity extends Activity {
 
     private void sinConexion(String detalle) {
         fallo = true;
+        if (reintentos > 0) { // Al salir de un ascensor o encender el celular, la red tarda un poco.
+            reintentos--;
+            aviso.postDelayed(this::pedirPagina, 2500);
+            return;
+        }
         mostrarAviso("No se pudo abrir la app", detalle, false);
         agregarBoton("Reintentar", this::cargar);
         if (BuildConfig.ENLACE.isEmpty()) {
@@ -377,6 +389,8 @@ public class MainActivity extends Activity {
         Button boton = new Button(this);
         boton.setText(valor);
         boton.setAllCaps(false);
+        boton.setTextColor(Color.WHITE);
+        boton.setBackgroundTintList(ColorStateList.valueOf(Color.rgb(47, 123, 255)));
         boton.setOnClickListener(v -> accion.run());
         aviso.addView(boton, separado(16));
     }
