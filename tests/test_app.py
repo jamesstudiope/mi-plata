@@ -13,12 +13,26 @@ import flet as ft
 from mi_plata import app as modulo_app
 from mi_plata import base
 from mi_plata.app import PAGINAS, MiFinanzasApp
+from mi_plata.acceso import PantallaAcceso
 from mi_plata.cuentas import Cuentas
+from mi_plata.paginas import aplicacion
 from mi_plata.reportes import pdf_del_mes
+
+
+class Servicio:
+    """Hace de portapapeles, de ventana de compartir y de navegador."""
+    _i = 1
+
+
+for modulo in ("clipboard", "share", "url_launcher"):
+    mock.patch(f"flet.controls.services.{modulo}.shared_service", lambda _tipo: Servicio()).start()
 
 
 class PaginaFalsa:
     web = True
+    url = "ws://mi-app.onrender.com"
+    client_user_agent = "Mozilla/5.0 Chrome/140"
+    platform = ft.PagePlatform.ANDROID
 
     def __init__(self, width):
         self.width, self.controls, self.dialogos = width, [], []
@@ -235,6 +249,43 @@ class TestApp(unittest.TestCase):
         app.mostrar_pagina("calendario")
         self.assertIn("Registrados con fecha de otro mes", textos(app.content))
         self.assertEqual(base.saldos_por_cuenta(app.datos), {1: -5.0})
+
+    def acciones(self, raiz):
+        """Lo que hace el navegador al tocar cada botón: {texto: dirección o texto}."""
+        return {
+            c.content: getattr(c.action, "url", None) or getattr(c.action, "data", None) or c.action.text
+            for c in recorrer(raiz)
+            if getattr(c, "action", None)
+        }
+
+    def test_descargar_la_app(self):
+        self.app.mostrar_pagina("descargar")
+        self.assertEqual(self.acciones(self.app.content), {"Descargar APK": aplicacion.ENLACE_APK})
+        self.app.page.client_user_agent += " MiFinanzasAPK/7"
+        self.app.mostrar_pagina("descargar")
+        self.assertIn("Ya tienes la app instalada", textos(self.app.content))
+        self.assertTrue(any("1.7" in t for t in textos(self.app.content)))
+
+    def test_compartir_la_app(self):
+        self.app.mostrar_pagina("compartir")
+        acciones = self.acciones(self.app.content)
+        self.assertEqual(acciones["Copiar enlace"], "https://mi-app.onrender.com")
+        self.assertIn("https%3A//mi-app.onrender.com", acciones["Enviar por WhatsApp"])
+        self.assertIn("https://mi-app.onrender.com", acciones["Más opciones"])
+        self.app.page.platform = ft.PagePlatform.WINDOWS
+        self.app.mostrar_pagina("compartir")
+        self.assertNotIn("Más opciones", self.acciones(self.app.content))
+
+    def test_la_entrada_ofrece_el_apk_solo_donde_sirve(self):
+        for agente, plataforma, esperado in (
+            ("Chrome", ft.PagePlatform.ANDROID, True), ("Chrome", ft.PagePlatform.WINDOWS, True),
+            ("Safari", ft.PagePlatform.IOS, False), ("Chrome MiFinanzasAPK/7", ft.PagePlatform.ANDROID, False),
+        ):
+            page = PaginaFalsa(390)
+            page.client_user_agent, page.platform = agente, plataforma
+            page.add = page.controls.append
+            PantallaAcceso(page, self.c)
+            self.assertEqual("Descargar para Android" in self.acciones(page.controls[0]), esperado, agente)
 
     def test_menu_completo(self):
         en_menu = [r for _, rutas in modulo_app.MENU for r in rutas]

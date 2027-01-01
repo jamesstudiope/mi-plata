@@ -4,6 +4,7 @@ import flet as ft
 from .app import MiFinanzasApp
 from .base import APP
 from .cuentas import CLAVE_MIN, Cuentas, ErrorCuenta
+from .paginas.aplicacion import ENLACE_APK, abrir, es_iphone, version_instalada
 from .ui import CELESTE, FONDO, FONDO_2, FONDO_APP, SUAVE, VERDE_OSCURO, boton, campo, columna, tarjeta, texto
 
 
@@ -61,6 +62,10 @@ class PantallaAcceso:
                 on_click=lambda _: self.mostrar(registro=not registro),
             ),
         ]
+        if not (version_instalada(self.page) or es_iphone(self.page)):
+            controles.append(
+                ft.TextButton("Descargar para Android", icon=ft.Icons.ANDROID, action=abrir(ENLACE_APK))
+            )
         ficha = tarjeta(columna(controles, 14), padding=22)
         ficha.width = 400
         self.page.add(

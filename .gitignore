@@ -1,3 +1,6 @@
 __pycache__/
 backups/
 mi_plata_usuarios.db*
+android/**/build/
+android/.gradle/
+android/pruebas/pantallas/

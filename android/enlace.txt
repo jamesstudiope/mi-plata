@@ -1,0 +1,2 @@
+# La dirección de tu app en Render, en una línea. Ejemplo: https://mi-app.onrender.com
+# Si no hay ninguna, el APK la pregunta la primera vez que se abre.
