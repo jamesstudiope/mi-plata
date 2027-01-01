@@ -33,12 +33,6 @@ def shell(orden):
 
 def foto(nombre):
     (FOTOS / f"{nombre}.png").write_bytes(adb("exec-out", "screencap", "-p", texto=False))
-    if os.environ.get("FOTOS_EN_REGISTRO"):  # TEMPORAL
-        import base64, io
-        from PIL import Image
-        im = Image.open(FOTOS / f"{nombre}.png").convert("RGB")
-        im.thumbnail((420, 950)); b = io.BytesIO(); im.save(b, "JPEG", quality=70)
-        print("FOTO", nombre, base64.b64encode(b.getvalue()).decode(), flush=True)
 
 
 def esperar(que, condicion, segundos=40):
