@@ -7,6 +7,7 @@ mi_plata/ui.py        colores y piezas visuales
 mi_plata/acceso.py    entrar o crear cuenta
 mi_plata/app.py       menú, navegación y guardado
 mi_plata/paginas/     cada pantalla
+android/              la app para celular (APK), que compila GitHub
 """
 import os
 

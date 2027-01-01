@@ -1,0 +1,101 @@
+name: App Android
+
+# En main: compila, firma y publica mi-finanzas.apk en Releases.
+# En las demás ramas: compila y prueba en un celular simulado, sin publicar.
+on:
+  push:
+    paths:
+      - "android/**"
+      - "assets/index.html" # Lo primero que abre el APK.
+      - ".github/workflows/android.yml"
+  workflow_dispatch: # Botón "Run workflow" en la pestaña Actions.
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+
+env:
+  NUMERO_VERSION: ${{ github.run_number }}
+
+jobs:
+  publicar:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write # Para crear la versión en Releases.
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      LLAVE_ARCHIVO: ${{ github.workspace }}/../llave.p12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.13"
+      - name: Preparar la llave de firma
+        run: bash android/llave.sh
+      - name: Compilar
+        working-directory: android
+        run: gradle --no-daemon assembleRelease
+      - name: Publicar en Releases
+        run: |
+          mv android/app/build/outputs/apk/release/app-release.apk mi-finanzas.apk
+          "$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner" verify --print-certs mi-finanzas.apk
+          gh release create "v1.$NUMERO_VERSION" mi-finanzas.apk --latest --target "$GITHUB_SHA" \
+            --title "Mi Finanzas 1.$NUMERO_VERSION" \
+            --notes "App para Android. Descarga **mi-finanzas.apk** en tu celular y ábrela para instalarla."
+
+  probar:
+    if: github.ref != 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.13"
+      - uses: actions/setup-python@v5
+        with:
+          python-version-file: .python-version
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Compilar
+        working-directory: android
+        run: gradle --no-daemon assembleRelease assembleDebug -Penlace=http://localhost:8550
+      - name: Comprobar que el enlace de Render responde
+        run: |
+          enlace=$(grep -v '^#' android/enlace.txt | head -1)
+          [ -z "$enlace" ] && exit 0
+          curl -sSf --retry 4 --retry-all-errors --max-time 90 "$enlace" -o /tmp/pagina.html
+          grep -o '<title>.*</title>' /tmp/pagina.html
+      - name: Permitir el celular simulado
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Probar en Android 15
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          script: python android/pruebas/probar.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pantallas
+          path: android/pruebas/pantallas

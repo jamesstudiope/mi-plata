@@ -5,6 +5,7 @@ from .base import (
     APP, ErrorCambio, clave_mes_actual, etiqueta_corta, normalizar_datos,
 )
 from .cuentas import Cuentas, ErrorCuenta
+from .paginas.aplicacion import PaginasAplicacion
 from .paginas.analisis import PaginasAnalisis
 from .paginas.configuracion import PaginasConfiguracion
 from .paginas.dinero import PaginasDinero
@@ -33,12 +34,15 @@ PAGINAS = {
     "ajustes": ("Ajustes", "Ajustes", I.SETTINGS_OUTLINED, SUAVE),
     "respaldo": ("Copia de seguridad", "Copia de seguridad", I.VERIFIED_USER_OUTLINED, VERDE),
     "usuario": ("Mi usuario", "Mi usuario", I.PERSON_OUTLINE, MORADO),
+    "descargar": ("Descargar app", "Descargar app", I.INSTALL_MOBILE, VERDE),
+    "compartir": ("Compartir app", "Compartir app", I.SHARE, CELESTE),
 }
 MENU = [
     ("PRINCIPAL", ["inicio", "agregar", "historial", "calendario"]),
     ("MI DINERO", ["cuentas", "metas", "presupuestos", "recurrentes", "deudas"]),
     ("ANÁLISIS", ["estadisticas", "reportes", "cierres"]),
     ("CONFIGURACIÓN", ["ajustes", "respaldo", "usuario"]),
+    ("LA APP", ["descargar", "compartir"]),
 ]
 BARRA_INFERIOR = [
     ("inicio", "Inicio"), ("agregar", "Agregar"), ("historial", "Historial"),
@@ -54,7 +58,8 @@ ANCHO_MENU = 250
 
 
 class MiFinanzasApp(
-    PaginaInicio, PaginasMovimientos, PaginasDinero, PaginasAnalisis, PaginasConfiguracion
+    PaginaInicio, PaginasMovimientos, PaginasDinero, PaginasAnalisis, PaginasConfiguracion,
+    PaginasAplicacion,
 ):
     def __init__(self, page: ft.Page, cuentas: Cuentas, usuario_id, usuario, al_salir):
         self.page = page
@@ -119,7 +124,7 @@ class MiFinanzasApp(
         page.bgcolor = FONDO
 
         self.dropdown_mes = lista(
-            "Mes", self.mes_seleccionado, [], self._on_cambio_mes, llenar=False, width=136, dense=True
+            "Mes", self.mes_seleccionado, [], self._on_cambio_mes, llenar=False, width=150, dense=True
         )
         self.content = columna([], spacing=14)
         self.zona = ft.Container(expand=True)

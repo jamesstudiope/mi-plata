@@ -1,0 +1,51 @@
+plugins {
+    id "com.android.application"
+}
+
+// -Penlace=... lo usan las pruebas; lo normal es android/enlace.txt
+def enlace = (findProperty("enlace") ?: rootProject.file("enlace.txt").readLines("UTF-8")
+        .collect { it.trim() }.find { it && !it.startsWith("#") } ?: "").toString()
+if (enlace && !(enlace ==~ /https?:\/\/[A-Za-z0-9.:-]+\/?/)) {
+    throw new GradleException("El enlace de android/enlace.txt no es válido: ${enlace}")
+}
+def numero = (System.getenv("NUMERO_VERSION") ?: "1").toInteger()
+def llave = System.getenv("LLAVE_ARCHIVO")
+
+android {
+    namespace "com.jamesstudiope.mifinanzas"
+    compileSdk 36
+
+    defaultConfig {
+        applicationId "com.jamesstudiope.mifinanzas"
+        minSdk 24
+        targetSdk 35
+        versionCode numero
+        versionName "1.${numero}"
+        buildConfigField "String", "ENLACE", "\"${enlace.replaceAll('/+$', '')}\""
+    }
+    buildFeatures {
+        buildConfig true
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    signingConfigs {
+        publicar {
+            if (llave) {
+                storeFile file(llave)
+                storePassword System.getenv("LLAVE_CLAVE")
+                keyAlias "mifinanzas"
+                keyPassword System.getenv("LLAVE_CLAVE")
+            }
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+            if (llave) {
+                signingConfig signingConfigs.publicar
+            }
+        }
+    }
+}

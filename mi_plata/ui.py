@@ -128,7 +128,7 @@ def boton(valor, color, on_click, icono=None, color_texto=TEXTO, **kw):
     )
 
 
-def boton_borde(valor, on_click, icono=None, color=AZUL):
+def boton_borde(valor, on_click, icono=None, color=AZUL, **kw):
     return ft.OutlinedButton(
         valor,
         icon=icono,
@@ -136,6 +136,7 @@ def boton_borde(valor, on_click, icono=None, color=AZUL):
         style=ft.ButtonStyle(
             color=TEXTO, icon_color=color, side=ft.BorderSide(1.2, color), bgcolor=alfa(color, 0.12)
         ),
+        **kw,
     )
 
 

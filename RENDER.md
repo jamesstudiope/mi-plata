@@ -41,3 +41,8 @@ del proyecto (Windows PowerShell):
 
 Con la misma variable, `python administrar.py clave USUARIO` cambia la
 contraseña de alguien que la olvidó.
+
+## 4. La app para Android
+
+Se compila en GitHub y se descarga desde **Descargar app**, en el menú. Los
+detalles están en [`android/LEEME.md`](android/LEEME.md).

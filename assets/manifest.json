@@ -1,0 +1,35 @@
+{
+  "name": "Mi Finanzas",
+  "short_name": "Mi Finanzas",
+  "start_url": ".",
+  "display": "standalone",
+  "background_color": "#020823",
+  "theme_color": "#020823",
+  "description": "Anota tus gastos, mira cuánto te queda y ahorra para tus metas.",
+  "orientation": "natural",
+  "prefer_related_applications": false,
+  "icons": [
+    {
+      "src": "icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    },
+    {
+      "src": "icons/icon-maskable-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}
