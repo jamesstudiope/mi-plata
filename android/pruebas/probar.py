@@ -56,6 +56,11 @@ def esperar(que, condicion, segundos=40):
     if pagina:
         print(pagina.js("[...document.querySelectorAll('flt-semantics, input')].map(e => e.getAttribute('aria-label')"
                         " || (e.children.length ? '' : e.textContent)).filter(Boolean).join(' | ')"))
+        print("DIAG", pagina.js("""(async () => JSON.stringify({ua: navigator.userAgent, vis: document.visibilityState, size: [innerWidth, innerHeight],
+          raf: await Promise.race([new Promise(r => requestAnimationFrame(() => r('si'))), new Promise(r => setTimeout(() => r('NO'), 3000))]),
+          gl: !!document.createElement('canvas').getContext('webgl2'), html: document.body.innerHTML.slice(0, 1500),
+          res: performance.getEntriesByType('resource').map(e => e.name.slice(-70) + ' ' + e.responseStatus + ' ' + Math.round(e.startTime) + '+' + Math.round(e.duration))}))()"""))
+        print("CONSOLA", *pagina.mensajes[-25:], sep="\n  ")
     print(shell("logcat -d -t 400 chromium:V AndroidRuntime:E ActivityTaskManager:I *:S")[-6000:])
     sys.exit(f"FALLÓ: {que}")
 
@@ -70,10 +75,13 @@ class Pagina:
 
     def __init__(self):
         self.n = 0
+        self.mensajes = []  # Lo que la página escribe en su consola.
         pid = esperar("la app está abierta", lambda: shell(f"pidof {APP}").strip())
         adb("forward", "tcp:9222", f"localabstract:webview_devtools_remote_{pid}")
         destino = esperar("la página abrió", self._destino, 90)
         self.ws = connect(destino, max_size=None).__enter__()
+        self.orden("Runtime.enable")
+        self.orden("Log.enable")
 
     @staticmethod
     def _destino():
@@ -89,6 +97,8 @@ class Pagina:
             r = json.loads(self.ws.recv(timeout=30))
             if r.get("id") == self.n:
                 return r.get("result", {})
+            if r.get("method") in ("Runtime.consoleAPICalled", "Runtime.exceptionThrown", "Log.entryAdded"):
+                self.mensajes.append(json.dumps(r["params"])[:700])
 
     def js(self, codigo):
         r = self.orden("Runtime.evaluate", expression=codigo, returnByValue=True, awaitPromise=True)
