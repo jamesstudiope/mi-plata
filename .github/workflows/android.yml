@@ -73,6 +73,12 @@ jobs:
       - name: Compilar
         working-directory: android
         run: gradle --no-daemon assembleRelease assembleDebug -Penlace=http://localhost:8550
+      - name: Comprobar que el enlace de Render responde
+        run: |
+          enlace=$(grep -v '^#' android/enlace.txt | head -1)
+          [ -z "$enlace" ] && exit 0
+          curl -sSf --retry 4 --retry-all-errors --max-time 90 "$enlace" -o /tmp/pagina.html
+          grep -o '<title>.*</title>' /tmp/pagina.html
       - name: Permitir el celular simulado
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules

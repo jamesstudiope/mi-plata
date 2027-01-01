@@ -124,7 +124,7 @@ class MiFinanzasApp(
         page.bgcolor = FONDO
 
         self.dropdown_mes = lista(
-            "Mes", self.mes_seleccionado, [], self._on_cambio_mes, llenar=False, width=136, dense=True
+            "Mes", self.mes_seleccionado, [], self._on_cambio_mes, llenar=False, width=150, dense=True
         )
         self.content = columna([], spacing=14)
         self.zona = ft.Container(expand=True)

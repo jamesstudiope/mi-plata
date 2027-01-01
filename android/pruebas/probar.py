@@ -115,17 +115,17 @@ class Pagina:
         )
 
     def centro(self, rotulo):
-        """Centro en pantalla del control más pequeño con ese texto."""
+        """Centro en pantalla de lo que tiene ese texto: primero los botones, luego lo más pequeño."""
         return self.js(
             """(t => {
               const de = e => e.getAttribute('aria-label') ||
                 (e.matches('flt-semantics') && !e.querySelector('flt-semantics') ? e.textContent : '');
               const v = [...document.querySelectorAll('flt-semantics, input, textarea')]
                 .filter(e => (de(e) || '').trim() === t)
-                .map(e => e.getBoundingClientRect())
-                .filter(r => r.width && r.height && r.top >= 0 && r.top + r.height / 2 < innerHeight)
-                .sort((a, b) => a.width * a.height - b.width * b.height)[0];
-              return v && [v.left + v.width / 2, v.top + v.height / 2];
+                .map(e => [e.getAttribute('role') === 'button' ? 0 : 1, e.getBoundingClientRect()])
+                .filter(([, r]) => r.width && r.height && r.top >= 0 && r.top + r.height / 2 < innerHeight)
+                .sort(([a, r], [b, s]) => a - b || r.width * r.height - s.width * s.height)[0];
+              return v && [v[1].left + v[1].width / 2, v[1].top + v[1].height / 2];
             })(%s)""" % json.dumps(rotulo)
         )
 
