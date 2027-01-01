@@ -6,6 +6,7 @@ on:
   push:
     paths:
       - "android/**"
+      - "assets/index.html" # Lo primero que abre el APK.
       - ".github/workflows/android.yml"
   workflow_dispatch: # Botón "Run workflow" en la pestaña Actions.
 
