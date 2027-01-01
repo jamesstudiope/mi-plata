@@ -56,6 +56,28 @@
   </script>
 
   <script>
+    // Con mala señal puede bajar la página y no el resto. Sin esto se quedaría
+    // cargando para siempre: reintenta sola y, si no se puede, lo dice.
+    (() => {
+      const CUENTA = 'mi-finanzas-reintentos';
+      let avisado = false;
+      window.addEventListener('flutter-first-frame', () => sessionStorage.removeItem(CUENTA), { once: true });
+      window.addEventListener('unhandledrejection', () => {
+        if (avisado || !document.getElementById('loading')) return;
+        avisado = true;
+        const van = Number(sessionStorage.getItem(CUENTA) || 0);
+        if (van < 5) {
+          sessionStorage.setItem(CUENTA, van + 1);
+          setTimeout(() => location.reload(), 3000);
+        } else {
+          sessionStorage.removeItem(CUENTA);
+          document.getElementById('sin-internet').hidden = false;
+        }
+      });
+    })();
+  </script>
+
+  <script>
     var flet = {
       pyodide: false,
       multiView: false,
@@ -100,6 +122,8 @@
         position: fixed;
         inset: 0;
         display: flex;
+        flex-direction: column;
+        gap: 20px;
         align-items: center;
         justify-content: center;
         background: #020823;
@@ -111,8 +135,28 @@
         max-height: 50vh;
         object-fit: contain;
       }
+
+      #sin-internet {
+        color: #fff;
+        font: 16px/1.5 Roboto, sans-serif;
+        text-align: center;
+      }
+
+      #sin-internet button {
+        margin-top: 12px;
+        padding: 12px 24px;
+        border: 0;
+        border-radius: 24px;
+        background: #2f7bff;
+        color: #fff;
+        font: inherit;
+      }
     </style>
     <img src="icons/loading-animation.png" alt="" />
+    <div id="sin-internet" hidden>
+      No se pudo abrir la app.<br>Revisa tu internet.<br>
+      <button onclick="location.reload()">Reintentar</button>
+    </div>
   </div>
   <script src="flutter_bootstrap.js" async></script>
 </body>
