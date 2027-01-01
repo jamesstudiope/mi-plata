@@ -56,6 +56,18 @@
   </script>
 
   <script>
+    // Flet no arranca si falta esta función, y el navegador que llevan dentro
+    // las apps de Android (el APK, Facebook, TikTok) no la trae. Mi Finanzas no
+    // pide permisos: basta con que exista y conteste que todo está sin decidir.
+    if (!navigator.permissions) {
+      Object.defineProperty(navigator, 'permissions', {
+        configurable: true,
+        value: { query: async ({ name }) => Object.assign(new EventTarget(), { name, state: 'prompt', onchange: null }) }
+      });
+    }
+  </script>
+
+  <script>
     // Con mala señal puede bajar la página y no el resto. Sin esto se quedaría
     // cargando para siempre: reintenta sola y, si no se puede, lo dice.
     (() => {
