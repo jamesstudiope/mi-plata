@@ -60,6 +60,16 @@ def esperar(que, condicion, segundos=40):
           raf: await Promise.race([new Promise(r => requestAnimationFrame(() => r('si'))), new Promise(r => setTimeout(() => r('NO'), 3000))]),
           gl: !!document.createElement('canvas').getContext('webgl2'), html: document.body.innerHTML.slice(0, 1500),
           res: performance.getEntriesByType('resource').map(e => e.name.slice(-70) + ' ' + e.responseStatus + ' ' + Math.round(e.startTime) + '+' + Math.round(e.duration))}))()"""))
+        if not getattr(pagina, "diag", 0):
+            pagina.diag = 1  # TEMPORAL: compara sin el puente y con el otro dibujador
+            for puerto, dib in ((8551, "auto"), (8552, "canvaskit")):
+                adb("reverse", f"tcp:{puerto}", f"tcp:{puerto}")
+                subprocess.Popen([sys.executable, "-c", f"import main, flet as ft; ft.run(main.main, view=None, host='0.0.0.0', port={puerto}, web_renderer='{dib}')"], cwd=RAIZ, env={**os.environ, "MI_PLATA_DATOS": tempfile.mkdtemp()})
+                time.sleep(6)
+                pagina.orden("Page.navigate", url=f"http://localhost:{puerto}/")
+                time.sleep(25)
+                print("PRUEBA", puerto, dib, "cargando:", pagina.js("!!document.getElementById('loading')"))
+                foto(f"z-{puerto}")
         print("CONSOLA", *pagina.mensajes[-25:], sep="\n  ")
     print(shell("logcat -d -t 400 chromium:V AndroidRuntime:E ActivityTaskManager:I *:S")[-6000:])
     sys.exit(f"FALLÓ: {que}")
@@ -98,7 +108,8 @@ class Pagina:
             if r.get("id") == self.n:
                 return r.get("result", {})
             if r.get("method") in ("Runtime.consoleAPICalled", "Runtime.exceptionThrown", "Log.entryAdded"):
-                self.mensajes.append(json.dumps(r["params"])[:700])
+                d = r["params"].get("exceptionDetails", r["params"])
+                self.mensajes.append(json.dumps(d.get("exception") or d.get("args") or d)[:900])
 
     def js(self, codigo):
         r = self.orden("Runtime.evaluate", expression=codigo, returnByValue=True, awaitPromise=True)
@@ -181,6 +192,8 @@ def tocar_sistema(rotulo):
 
 def probar():
     print(adb("install", "-r", str(APK)))
+    # "localhost" cuenta como dirección segura, igual que el https de Render.
+    adb("reverse", "tcp:8550", "tcp:8550")
     shell("settings put secure show_ime_with_hard_keyboard 1")
     shell(f"am start -n {APP}/.MainActivity")
     time.sleep(1)
