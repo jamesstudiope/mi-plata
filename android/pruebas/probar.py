@@ -20,6 +20,7 @@ FOTOS = AQUI / "pantallas"
 APK = RAIZ / "android/app/build/outputs/apk/debug/app-debug.apk"
 APP = "com.jamesstudiope.mifinanzas"
 CLAVE = "clave-de-prueba"
+pagina = None  # La última página abierta, para contar qué se veía si algo falla.
 
 
 def adb(*partes, texto=True):
@@ -32,6 +33,12 @@ def shell(orden):
 
 def foto(nombre):
     (FOTOS / f"{nombre}.png").write_bytes(adb("exec-out", "screencap", "-p", texto=False))
+    if os.environ.get("FOTOS_EN_REGISTRO"):  # TEMPORAL
+        import base64, io
+        from PIL import Image
+        im = Image.open(FOTOS / f"{nombre}.png").convert("RGB")
+        im.thumbnail((420, 950)); b = io.BytesIO(); im.save(b, "JPEG", quality=70)
+        print("FOTO", nombre, base64.b64encode(b.getvalue()).decode(), flush=True)
 
 
 def esperar(que, condicion, segundos=40):
@@ -46,6 +53,9 @@ def esperar(que, condicion, segundos=40):
             return valor
         time.sleep(0.7)
     foto("fallo")
+    if pagina:
+        print(pagina.js("[...document.querySelectorAll('flt-semantics, input')].map(e => e.getAttribute('aria-label')"
+                        " || (e.children.length ? '' : e.textContent)).filter(Boolean).join(' | ')"))
     print(shell("logcat -d -t 400 chromium:V AndroidRuntime:E ActivityTaskManager:I *:S")[-6000:])
     sys.exit(f"FALLÓ: {que}")
 
@@ -83,6 +93,19 @@ class Pagina:
     def js(self, codigo):
         r = self.orden("Runtime.evaluate", expression=codigo, returnByValue=True, awaitPromise=True)
         return r.get("result", {}).get("value")
+
+    def activar(self):
+        """Pide a Flutter que describa la pantalla. En el celular solo acepta un toque en el centro."""
+        return self.js(
+            """(() => {
+              const e = document.querySelector('flt-semantics-placeholder');
+              if (!e) return true;
+              const r = e.getBoundingClientRect();
+              e.dispatchEvent(new MouseEvent('click', {bubbles: true,
+                clientX: r.left + r.width / 2, clientY: r.top + r.height / 2}));
+              return false;
+            })()"""
+        )
 
     def centro(self, rotulo):
         """Centro en pantalla del control más pequeño con ese texto."""
@@ -152,16 +175,10 @@ def probar():
     shell(f"am start -n {APP}/.MainActivity")
     time.sleep(1)
     foto("01-abriendo")
-    p = Pagina()
+    global pagina
+    p = pagina = Pagina()
     esperar("la app cargó", lambda: p.js("!!document.querySelector('flt-semantics-placeholder')"), 120)
-    # En el celular, Flutter solo activa la lectura de pantalla con un toque en el centro.
-    p.js(
-        """(e => { const r = e.getBoundingClientRect();
-          e.dispatchEvent(new MouseEvent('click', {bubbles: true,
-            clientX: r.left + r.width / 2, clientY: r.top + r.height / 2})) })
-        (document.querySelector('flt-semantics-placeholder'))"""
-    )
-    esperar("pantalla de entrada", lambda: p.centro("Crear una cuenta nueva"))
+    esperar("pantalla de entrada", lambda: p.activar() and p.centro("Crear una cuenta nueva"), 90)
     assert "MiFinanzasAPK/" in p.js("navigator.userAgent")
     assert not p.centro("Descargar para Android"), "dentro del APK no se ofrece descargarlo"
     foto("02-entrada")
